@@ -1,0 +1,69 @@
+{
+  "date": "2026-11-30",
+  "app": "ZTATTUZ",
+  "feature": "Gym-published routines only",
+  "url": "https://atlantic-league.atlanticsoftware11.workers.dev/rutinas",
+  "commit": "30da39e8e706a0668472d13aaad41ac563ed1e7e",
+  "workerVersion": "b630a11e-3f8c-46dc-9bf2-907fd3e8fffe",
+  "tests": {
+    "total": 66,
+    "passed": 66,
+    "failed": 0
+  },
+  "workflows": [
+    {
+      "id": 46498289505,
+      "name": "League member PWA",
+      "status": "completed",
+      "conclusion": "success",
+      "url": "https://github.com/manuAA11/Atlantic-Software/actions/runs/46498289505"
+    },
+    {
+      "id": 46498289381,
+      "name": "Atlantic League isolated validation",
+      "status": "completed",
+      "conclusion": "success",
+      "url": "https://github.com/manuAA11/Atlantic-Software/actions/runs/46498289381"
+    },
+    {
+      "id": 46498289511,
+      "name": "League Cloudflare release",
+      "status": "completed",
+      "conclusion": "success",
+      "url": "https://github.com/manuAA11/Atlantic-Software/actions/runs/46498289511"
+    }
+  ],
+  "cleanup": {
+    "authorizedDemoRoutinesDeleted": 2,
+    "associatedExercisesDeleted": 3,
+    "verifiedGymRoutines": 0,
+    "verifiedGymExercises": 0,
+    "verifiedPublishedGymTemplates": 0,
+    "sharedAdministrativeCatalogPreserved": true
+  },
+  "contentRequestsPerLoad": {
+    "before": 3,
+    "after": 1,
+    "action": "gym.templates"
+  },
+  "browser": {
+    "publishedEmptyState": "PASS",
+    "removedAssignedPlansAndCatalog": "PASS",
+    "sessionRetained": "PASS",
+    "localPublishedRoutineDetails": "PASS",
+    "localWidths": [
+      320,
+      1280
+    ],
+    "consoleErrors": 0
+  },
+  "scope": {
+    "schemaChanged": false,
+    "rlsChanged": false,
+    "authChanged": false,
+    "membershipsChanged": false,
+    "accessServicesChanged": false,
+    "productionFixturesCreated": false
+  },
+  "releaseVerifier": "Waits for exact reviewed bundle fingerprint with bounded retries; first stale-edge failure corrected and final public check passed."
+}

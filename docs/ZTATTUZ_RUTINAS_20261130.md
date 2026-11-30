@@ -27,7 +27,19 @@ league/web/src/Routines.tsx, league/web/src/main.tsx, league/web/tests/routines.
 El resto de la aplicación y el backend conservan su funcionamiento.
 
 ## Publicación
-Pendiente del resultado del workflow y de la comprobación del sitio público; se registrará a continuación.
+Publicación y comprobación del sitio público completadas; ver el resultado confirmado al final.
 
 ## Ajuste de verificación
 La primera publicación terminó correctamente, pero el verificador recibió temporalmente la página HTML de la versión anterior en un edge de Cloudflare. El navegador confirmó la pantalla nueva en producción. Se corrigió el verificador para esperar el nombre exacto del bundle generado por el build, con reintentos acotados; se agregaron tres regresiones para no aceptar una versión vieja sólo porque conserva el mismo título.
+
+## Publicación confirmada
+- Sitio: https://atlantic-league.atlanticsoftware11.workers.dev/rutinas
+- Commit verificado: `30da39e8e706a0668472d13aaad41ac563ed1e7e`.
+- Versión Cloudflare: `b630a11e-3f8c-46dc-9bf2-907fd3e8fffe`.
+- Publicación y verificación HTTPS: https://github.com/manuAA11/Atlantic-Software/actions/runs/46498289511
+- Pruebas PWA: https://github.com/manuAA11/Atlantic-Software/actions/runs/46498289505
+- Validación aislada: https://github.com/manuAA11/Atlantic-Software/actions/runs/46498289381
+- Los tres workflows terminaron aprobados. El pipeline ejecutó 66 pruebas y build, publicó y verificó el bundle exacto. La sesión temporal del publicador terminó correctamente.
+- En la aplicación real se confirmó Rutinas del gimnasio con el estado vacío, sin planes asignados ni catálogo/buscador, sin errores y conservando la sesión.
+- Después de la limpieza se verificaron cero rutinas, cero ejercicios propios y cero plantillas activas de ZTATTUZ.
+- Resumen estructurado: `evidence/ztattuz-routines-20261130/release.json`. No se publican capturas de sesiones reales como evidencia externa.
