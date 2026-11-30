@@ -1,3 +1,5 @@
+> **Actualización del 29 de noviembre de 2026:** C1 ya está aplicado y verificado en ZTATTUZ, migración `20261130022537`. Comercial ya lo tenía en `20261126172556`. [Resultado, alcance y reversión](deployments/ztattuz-20261129/RESULT.md). Las afirmaciones de SQL pendiente que siguen pertenecen al registro histórico del 26 de noviembre. No se ha medido el ahorro facturado de Egress.
+
 # Publicación de la optimización web · 2026-11-26
 
 ## Activo
