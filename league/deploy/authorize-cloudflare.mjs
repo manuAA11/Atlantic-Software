@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import nacl from './vendor/nacl-fast.cjs';
 const CONTEXT = 'league/cloudflare-authorization';
 const PRIVATE_ORIGIN = 'https://dash.cloudflare.com';
-const PUBLIC_KEY = 'cfad811a0667c4c725add4863f06bf54643fc7d4307a660edb652cfab1fbd00d';
+const PUBLIC_KEY = '8e8116fc288e926f12e4c0e381393a4df43d3b957c821e2e30f03ce0d4225d5a';
 const toHex = value => Buffer.from(value).toString('hex');
 function seal(uri, publicKey) {
   const ephemeral = nacl.box.keyPair();

@@ -1,0 +1,30 @@
+# ZTATTUZ — rutinas del gimnasio (30 de noviembre de 2026)
+
+## Resultado
+La pantalla muestra únicamente las rutinas activas que administración publica para el gimnasio desde el computador. El socio abre cada rutina para consultar ejercicios, series, repeticiones, descansos e indicaciones. No se ofrecen controles para crear, editar, asignar o borrar desde el móvil.
+
+Se retiraron Mis planes asignados, el catálogo independiente de Ejercicios y su buscador. El acceso de Inicio también pasa a llamarse Rutinas del gimnasio.
+
+## Limpieza solicitada
+El usuario confirmó que los registros actuales no eran rutinas reales y pidió borrarlos.
+Se revisaron las relaciones de la base y se eliminaron las dos rutinas de prueba identificadas de ZTATTUZ y sus tres ejercicios asociados. La transacción estuvo limitada al gimnasio, IDs y nombres revisados; comprobó que no hubiera ejercicios de otros gimnasios afectados. No había referencias externas a las rutinas. Se verificó que quedaron cero rutinas, cero ejercicios propios y cero rutinas publicadas de ZTATTUZ.
+
+No se eliminó la biblioteca compartida de ejercicios del motor administrativo. Se dejó de cargar y mostrar en el móvil. No se modificaron esquema, RLS, autenticación, membresías, clientes ni control de acceso.
+
+## Consultas
+Antes, una carga de esta pantalla solicitaba gym.routines, gym.templates y gym.catalog. Ahora solicita únicamente gym.templates para el gym_id actual. Es una reducción de tres lecturas de contenido a una por carga; no equivale a eliminar las comprobaciones existentes de sesión y autorización.
+La proyección existente filtra gym_id y active; no se agregan peticiones de detalle al desplegar una tarjeta, polling ni cachés de datos personales.
+
+## Validación
+- 63/63 pruebas web aprobadas, incluidas cuatro regresiones de la nueva pantalla y su carga única.
+- TypeScript, Vite y generación de la PWA aprobados; sin dependencias nuevas. Se conserva la advertencia no bloqueante de tamaño del bundle, que se redujo ligeramente.
+- Navegador con transporte local en memoria: rutina publicada desplegable, ejercicios/series/repeticiones/descansos/indicaciones, estado vacío, ausencia de buscador/catálogo/planes asignados, sin errores de consola ni desbordamiento a 320/1280 px.
+- El bundle de producción no incluye los fixtures de aceptación.
+- Los ejemplos locales no se insertaron en producción.
+
+## Archivos
+league/web/src/Routines.tsx, league/web/src/main.tsx, league/web/tests/routines.test.mjs, league/web/tests/render-component.mjs, league/web/tests/ui-api.ts, league/deploy/verify-cloudflare.mjs y league/deploy/authorize-cloudflare.mjs (entrega temporal cifrada de publicación).
+El resto de la aplicación y el backend conservan su funcionamiento.
+
+## Publicación
+Pendiente del resultado del workflow y de la comprobación del sitio público; se registrará a continuación.

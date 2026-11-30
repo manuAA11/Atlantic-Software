@@ -98,7 +98,7 @@ function App({authOnly=false,installScreen}:{authOnly?:boolean;installScreen?:Re
       <RenewMembership member={member} gymName={gymName} disabled={!fresh||!online||busy||pendingAction}/>
       <p className="small">Tu gimnasio confirma el pago y la renovación.</p>
      </Card>
-     <div className="tiles"><Link to="/agenda"><Icon name="calendar"/><strong>Eventos y clases</strong><span>Prepara tu próxima visita</span></Link><Link to="/rutinas"><Icon name="routine"/><strong>Mis rutinas</strong><span>Tu plan de entrenamiento</span></Link></div>
+     <div className="tiles"><Link to="/agenda"><Icon name="calendar"/><strong>Eventos y clases</strong><span>Prepara tu próxima visita</span></Link><Link to="/rutinas"><Icon name="routine"/><strong>Rutinas del gimnasio</strong><span>Elige tu entrenamiento</span></Link></div>
      {nextClass&&<><h2>Tu próxima clase</h2><EventCard event={nextClass} membership={member} disabled={!fresh||pendingAction||!online} perform={perform}/></>}
      {renewals.length>0&&<><h2>Solicitudes recientes</h2>{renewals.map(r=><Card key={r.id}><div className="row"><strong>Renovación de membresía</strong><span className="badge">{renewalLabels[r.status]}</span></div><p>{formatDate(r.created_at)}</p>{(r.status==='PENDING'||r.status==='REVIEW')&&<button disabled={!fresh||pendingAction||!online} onClick={()=>{if(confirm('¿Cancelar esta solicitud?'))void perform('renewals.cancel',{id:r.id},true);}}>Cancelar solicitud</button>}</Card>)}</>}
     </>}/>

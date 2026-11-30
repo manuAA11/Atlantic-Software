@@ -1,13 +1,32 @@
 import React,{useEffect,useState} from 'react';
 import {call} from './api';
-type Exercise={id:string;name:string;muscle?:string;equipment?:string;instructions?:string;day?:string;sets?:string;reps?:string;weight_kg?:string;rest_seconds?:number|null;notes?:string};
+import {brand} from './brand.mjs';
+type Exercise={id:string;name:string;instructions?:string;day?:string;sets?:string;reps?:string;weight_kg?:string;rest_seconds?:number|null;notes?:string};
 type Routine={id:string;name:string;goal:string;notes?:string;exercises:Exercise[]};
+
+// The member projection returns only active templates owned by this gym.
+export const loadGymRoutines=(gym:string):Promise<Routine[]>=>gym?call<Routine[]>('gym.templates',{gym_id:gym}):Promise.resolve([]);
+
+export function RoutineList({routines}:{routines:Routine[]}){
+ if(!routines.length)return <section className="card"><p>El gimnasio todavía no ha publicado rutinas. Cuando estén disponibles, las encontrarás aquí.</p></section>;
+ return <>{routines.map(routine=><details className="card" key={routine.id}>
+  <summary><strong>{routine.name}</strong>{routine.goal&&<p>{routine.goal}</p>}<p>{routine.exercises.length} {routine.exercises.length===1?'ejercicio':'ejercicios'}</p></summary>
+  {routine.notes&&<p>{routine.notes}</p>}
+  {routine.exercises.map((exercise,i)=><div className="routine-exercise" key={exercise.id||i}>
+   <strong>{exercise.name}</strong><p>{[exercise.day,exercise.sets?exercise.sets+' series':null,exercise.reps?exercise.reps+' repeticiones':null,exercise.weight_kg?exercise.weight_kg+' kg':null,exercise.rest_seconds?exercise.rest_seconds+' s de descanso':null].filter(Boolean).join(' · ')}</p>
+   {exercise.instructions&&<p>{exercise.instructions}</p>}{exercise.notes&&exercise.notes!==exercise.instructions&&<p>{exercise.notes}</p>}
+  </div>)}
+ </details>)}</>;
+}
+
 export function Routines({gym}:{gym:string}){
- const [plans,setPlans]=useState<Routine[]>([]),[templates,setTemplates]=useState<Routine[]>([]),[catalog,setCatalog]=useState<Exercise[]>([]),[query,setQuery]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(true);
- useEffect(()=>{let current=true;setPlans([]);setTemplates([]);setCatalog([]);setError('');setBusy(true);if(!gym){setBusy(false);return;}
-  void Promise.all([call<Routine[]>('gym.routines',{gym_id:gym}),call<Routine[]>('gym.templates',{gym_id:gym}),call<Exercise[]>('gym.catalog',{gym_id:gym})]).then(([p,t,c])=>{if(current){setPlans(p);setTemplates(t);setCatalog(c);}}).catch(e=>{if(current)setError(e.message);}).finally(()=>{if(current)setBusy(false);});return()=>{current=false;};
+ const [routines,setRoutines]=useState<Routine[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(true);
+ useEffect(()=>{
+  let current=true;setRoutines([]);setError('');setBusy(true);
+  void loadGymRoutines(gym).then(value=>{if(current)setRoutines(value);}).catch(e=>{if(current)setError(e instanceof Error?e.message:'No se pudieron consultar las rutinas. Vuelve a intentarlo.');}).finally(()=>{if(current)setBusy(false);});
+  return()=>{current=false;};
  },[gym]);
- const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
- const render=(plan:Routine)=><details className="card" key={plan.id}><summary><strong>{plan.name}</strong><p>{plan.goal}</p><p>{plan.exercises.length} ejercicios</p></summary>{plan.notes&&<p>{plan.notes}</p>}{plan.exercises.map((e,i)=><div className="routine-exercise" key={e.id||i}><strong>{e.name}</strong><p>{[e.day,e.sets?e.sets+' series':null,e.reps?e.reps+' repeticiones':null,e.weight_kg?e.weight_kg+' kg':null,e.rest_seconds?e.rest_seconds+' s de descanso':null].filter(Boolean).join(' · ')}</p>{e.notes&&<p>{e.notes}</p>}</div>)}</details>;
- return <><div className="heading"><span className="eyebrow">PLAN DE ENTRENAMIENTO</span><h1>Mis rutinas</h1><p>Tus planes y ejercicios, en un solo lugar.</p></div>{busy&&<p role="status">Consultando tus rutinas…</p>}{error&&<p role="alert" className="alert">{error}</p>}<h2>Mis planes asignados</h2>{plans.map(render)}{!busy&&!plans.length&&<p>Tu entrenador puede enviarte un plan desde el gimnasio.</p>}<h2>Rutinas del gimnasio</h2>{templates.map(render)}{!busy&&!templates.length&&<p>No hay rutinas públicas disponibles.</p>}<h2>Ejercicios</h2><label>Buscar ejercicio<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Nombre, grupo muscular o equipo"/></label>{catalog.filter(e=>normalize([e.name,e.muscle,e.equipment].join(' ')).includes(normalize(query))).map(e=><details className="card" key={e.id}><summary><strong>{e.name}</strong><p>{e.muscle} · {e.equipment}</p></summary><p>{e.instructions||'Tu entrenador te indicará cómo realizar este ejercicio.'}</p></details>)}</>;
+ return <><div className="heading"><h1>Rutinas del gimnasio</h1><p>Tu entrenamiento, preparado por {brand.name}.</p></div>
+  {busy?<p role="status">Consultando las rutinas del gimnasio…</p>:error?<p role="alert" className="alert">{error}</p>:<RoutineList routines={routines}/>}
+ </>;
 }
