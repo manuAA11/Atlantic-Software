@@ -1,6 +1,6 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {BrowserRouter,NavLink,Route,Routes,Link} from 'react-router';
+import {BrowserRouter,NavLink,Route,Routes,Link,useLocation} from 'react-router';
 import type {Session} from '@supabase/supabase-js';
 import {call,supabase,memberEndpoint,signInMember,accessEndpoint,accessGym} from './api';
 import type {Membership,Snapshot,GymEvent,Renewal,Notice} from './types';
@@ -8,6 +8,11 @@ import {renewalLabels} from './types';
 import {MembershipBalance} from './MembershipBalance';
 import {RenewMembership} from './RenewMembership';
 import {EventCard} from './EventCard';
+import {Agenda} from './Agenda';
+import {Login} from './Login';
+import {Brand,BrandFooter} from './BrandIdentity';
+import {brand} from './brand.mjs';
+import {upcomingActivities} from './agenda-policy.mjs';
 import './style.css';
 import {Routines} from './Routines';
 import {MemberProfile} from './Profile';
@@ -25,13 +30,14 @@ function Icon({name}:{name:string}){
 function Card({children,className=''}:{children:React.ReactNode;className?:string}){return <section className={'card '+className}>{children}</section>;}
 function Empty({title,children}:{title:string;children:React.ReactNode}){return <Card><h2>{title}</h2><p>{children}</p></Card>;}
 function App({authOnly=false,installScreen}:{authOnly?:boolean;installScreen?:React.ReactNode}){
+ const route=useLocation();
  const [session,setSession]=useState<Session|null>(null),[starting,setStarting]=useState(true),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[gym,setGym]=useState('');
  const [contentVersion,setContentVersion]=useState(0);
  const [member,setMember]=useState<Membership|null>(null),[events,setEvents]=useState<GymEvent[]>([]),[renewals,setRenewals]=useState<Renewal[]>([]),[notices,setNotices]=useState<Notice[]>([]);
  const [error,setError]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[pendingAction,setPendingAction]=useState(false),[fresh,setFresh]=useState(false),[extraError,setExtraError]=useState('');
- const [online,setOnline]=useState(navigator.onLine),[dark,setDark]=useState(()=>{try{return localStorage.getItem('atlantic-league-appearance')==='dark';}catch{return false;}});
+ const [online,setOnline]=useState(navigator.onLine),[dark,setDark]=useState(()=>{try{return localStorage.getItem('atlantic-league-appearance')!=='light';}catch{return true;}});
  const {update,applyUpdate}=usePwaUpdate(),epoch=useRef(0),gymRef=useRef(gym);gymRef.current=gym;
- useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#0b1423':'#f5f7fb');try{localStorage.setItem('atlantic-league-appearance',dark?'dark':'light');}catch{}},[dark]);
+ useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?brand.theme:'#f5f5f5');try{localStorage.setItem('atlantic-league-appearance',dark?'dark':'light');}catch{}},[dark]);
  useEffect(()=>{
   if(!supabase){setStarting(false);return;}
   let live=true;
@@ -66,14 +72,15 @@ function App({authOnly=false,installScreen}:{authOnly?:boolean;installScreen?:Re
   finally{setPendingAction(false);}
  };
  if(starting)return <main className="login"><p role="status">Abriendo tu espacio…</p></main>;
- if(!session)return <Login error={error}/>;
+ if(!session)return <Login error={error} configured={!!supabase&&!!accessEndpoint&&!!accessGym} onSignIn={signInMember}/>;
  if(authOnly)return <>{installScreen}</>;
- const links=snapshot?.links.filter(x=>x.status==='APPROVED')||[],gymName=links.find(x=>x.gym_id===gym)?.name||'Tu gimnasio';
+ const links=snapshot?.links.filter(x=>x.status==='APPROVED')||[],gymName=links.find(x=>x.gym_id===gym)?.name||brand.name;
+ const nextClass=upcomingActivities(events).find(event=>event.kind!=='EVENT'&&event.mine);
  const unread=notices.filter(x=>!x.read_at).length;
  const statusLabels:Record<string,string>={ACTIVE:'Activa',EXPIRED:'Vencida',FROZEN:'Congelada',SUSPENDED:'Suspendida',NO_PLAN:'Sin plan asignado',INACTIVE:'Sin acceso vigente',SCHEDULED:'Programada','SIN ENTRADAS':'Sin entradas'};
  const status=member?.frozen?'Congelada':member?.status?(statusLabels[member.status]||'Sin acceso vigente'):member?.active?'Activa':'Sin acceso vigente';
  return <div className="app">
-  <header><Link to="/" className="brand"><strong>ATLANTIC LEAGUE</strong><span>{gymName}</span></Link><Link to="/perfil" className="avatar" aria-label="Abrir mi perfil">{snapshot?.profile.alias.slice(0,2).toUpperCase()||'AL'}</Link></header>
+  <header><Link to="/" className="brand"><Brand/></Link><Link to="/perfil" className="avatar" aria-label="Abrir mi perfil">{snapshot?.profile.alias.slice(0,2).toUpperCase()||brand.initials}</Link></header>
   {!online&&<div className="banner" role="status">Sin conexión. Tus datos y operaciones necesitan internet.</div>}
   {update&&<div className="banner">Hay una nueva versión. <button disabled={pendingAction} onClick={applyUpdate}>Actualizar</button></div>}
   <main>
@@ -92,32 +99,20 @@ function App({authOnly=false,installScreen}:{authOnly?:boolean;installScreen?:Re
       <p className="small">Tu gimnasio confirma el pago y la renovación.</p>
      </Card>
      <div className="tiles"><Link to="/agenda"><Icon name="calendar"/><strong>Eventos y clases</strong><span>Prepara tu próxima visita</span></Link><Link to="/rutinas"><Icon name="routine"/><strong>Mis rutinas</strong><span>Tu plan de entrenamiento</span></Link></div>
-     <h2>Tu próxima clase</h2>{events.find(x=>x.mine&&new Date(x.starts_at)>new Date()&&x.status!=='CANCELADA')?<EventCard event={events.find(x=>x.mine&&new Date(x.starts_at)>new Date()&&x.status!=='CANCELADA')!} membership={member} disabled={!fresh||pendingAction||!online} perform={perform}/>:<Empty title="Tu agenda, a tu ritmo">Tus próximas reservas aparecerán aquí.</Empty>}
-     <h2>Solicitudes recientes</h2>{renewals.length?renewals.map(r=><Card key={r.id}><div className="row"><strong>Renovación de membresía</strong><span className="badge">{renewalLabels[r.status]}</span></div><p>{formatDate(r.created_at)}</p>{(r.status==='PENDING'||r.status==='REVIEW')&&<button disabled={!fresh||pendingAction||!online} onClick={()=>{if(confirm('¿Cancelar esta solicitud?'))void perform('renewals.cancel',{id:r.id},true);}}>Cancelar solicitud</button>}</Card>):<p>Aún no hay solicitudes para mostrar.</p>}
+     {nextClass&&<><h2>Tu próxima clase</h2><EventCard event={nextClass} membership={member} disabled={!fresh||pendingAction||!online} perform={perform}/></>}
+     {renewals.length>0&&<><h2>Solicitudes recientes</h2>{renewals.map(r=><Card key={r.id}><div className="row"><strong>Renovación de membresía</strong><span className="badge">{renewalLabels[r.status]}</span></div><p>{formatDate(r.created_at)}</p>{(r.status==='PENDING'||r.status==='REVIEW')&&<button disabled={!fresh||pendingAction||!online} onClick={()=>{if(confirm('¿Cancelar esta solicitud?'))void perform('renewals.cancel',{id:r.id},true);}}>Cancelar solicitud</button>}</Card>)}</>}
     </>}/>
-    <Route path="/agenda" element={<Agenda events={events} member={member} disabled={!fresh||pendingAction||!online} perform={perform}/>}/>
+    <Route path="/agenda" element={<Agenda events={events} member={member} loading={busy} unavailable={!!error||!online} disabled={!fresh||pendingAction||!online} perform={perform}/>}/>
     <Route path="/rutinas" element={<Routines key={`${gym}:${contentVersion}`} gym={gym}/>}/>
-    <Route path="/notificaciones" element={<><div className="heading"><span className="eyebrow">AL DÍA</span><h1>Notificaciones</h1><p>Los avisos de tu gimnasio, en un solo lugar.</p></div>{!memberEndpoint?<Empty title="Avisos pendientes de conexión">El centro de notificaciones se habilitará cuando esté conectado el nuevo servicio del piloto.</Empty>:notices.length?notices.map(n=><Card key={n.id}><div className="row"><h2>{n.title}</h2>{!n.read_at&&<span className="badge good">Nuevo</span>}</div><p>{n.body}</p><span className="small">{formatDate(n.created_at)}</span><Link to={n.target}>Ver detalle</Link>{!n.read_at&&<button disabled={pendingAction||!online} onClick={()=>void perform('notifications.read',{id:n.id},true)}>Marcar como leído</button>}</Card>):<Empty title="Estás al día">Aquí aparecerán tus nuevos avisos.</Empty>}</>}/>
-    <Route path="/perfil" element={<><div className="heading"><span className="eyebrow">TU CUENTA</span><h1>Mi perfil</h1></div><MemberProfile key={`${gym}:${contentVersion}`} gym={gym} gymName={gymName}/><Card><h2>Preferencias</h2><label className="toggle">Modo oscuro<input type="checkbox" checked={dark} onChange={e=>setDark(e.target.checked)}/></label><PushSettings gym={gym} enabled={!!memberEndpoint&&fresh}/></Card><Card><h2>Instalar en tu celular</h2><p>Abre el menú de tu navegador y selecciona Instalar aplicación o Añadir a pantalla de inicio. Después abre Atlantic League desde el nuevo icono.</p><p className="small">Las notificaciones en iPhone requieren abrir la app desde la pantalla de inicio.</p></Card><button disabled={pendingAction} onClick={()=>{void supabase?.auth.signOut({scope:'local'}).then(({error})=>{if(error)setError('No se pudo cerrar la sesión. Vuelve a intentarlo.');});}}>Cerrar sesión en este dispositivo</button><p className="copyright">© Atlantic Tech Software — All rights reserved. By Manuel Cuellar</p></>}/>
+    <Route path="/notificaciones" element={<><div className="heading"><span className="eyebrow">AL DÍA</span><h1>Notificaciones</h1><p>Los avisos de tu gimnasio, en un solo lugar.</p></div>{!memberEndpoint?<Empty title="Avisos pendientes de conexión">Los avisos de tu gimnasio aparecerán aquí cuando estén disponibles.</Empty>:notices.length?notices.map(n=><Card key={n.id}><div className="row"><h2>{n.title}</h2>{!n.read_at&&<span className="badge good">Nuevo</span>}</div><p>{n.body}</p><span className="small">{formatDate(n.created_at)}</span><Link to={n.target}>Ver detalle</Link>{!n.read_at&&<button disabled={pendingAction||!online} onClick={()=>void perform('notifications.read',{id:n.id},true)}>Marcar como leído</button>}</Card>):<Empty title="Estás al día">Aquí aparecerán tus nuevos avisos.</Empty>}</>}/>
+    <Route path="/perfil" element={<><div className="heading"><span className="eyebrow">TU CUENTA</span><h1>Mi perfil</h1></div><MemberProfile key={`${gym}:${contentVersion}`} gym={gym} gymName={gymName}/><Card><h2>Preferencias</h2><label className="toggle">Modo oscuro<input type="checkbox" checked={dark} onChange={e=>setDark(e.target.checked)}/></label><PushSettings gym={gym} enabled={!!memberEndpoint&&fresh}/></Card><Card><h2>Instalar en tu celular</h2><p>Abre el menú de tu navegador y selecciona Instalar aplicación o Añadir a pantalla de inicio. Después abre {brand.name} desde el nuevo icono.</p><p className="small">Las notificaciones en iPhone requieren abrir la app desde la pantalla de inicio.</p></Card><button disabled={pendingAction} onClick={()=>{void supabase?.auth.signOut({scope:'local'}).then(({error})=>{if(error)setError('No se pudo cerrar la sesión. Vuelve a intentarlo.');});}}>Cerrar sesión en este dispositivo</button></>}/>
     <Route path="*" element={<Empty title="Página no encontrada"><Link to="/">Volver a Inicio</Link></Empty>}/>
    </Routes>
-   <button className="refresh" disabled={busy||pendingAction||!online} onClick={()=>void refresh()}><Icon name="refresh"/>Actualizar información</button>
+   {route.pathname!=='/agenda'&&<button className="refresh" disabled={busy||pendingAction||!online} onClick={()=>void refresh()}><Icon name="refresh"/>Actualizar información</button>}
+   <BrandFooter/>
   </main>
   <nav aria-label="Navegación principal">{[{to:'/',name:'home',label:'Inicio'},{to:'/agenda',name:'calendar',label:'Agenda'},{to:'/rutinas',name:'routine',label:'Rutinas'},{to:'/notificaciones',name:'bell',label:'Avisos'},{to:'/perfil',name:'user',label:'Perfil'}].map(n=><NavLink key={n.to} to={n.to} end><Icon name={n.name}/><span>{n.label}{n.name==='bell'&&unread>0?` (${unread})`:''}</span></NavLink>)}</nav>
  </div>;
-}
-function Login({error}:{error:string}){
- const [document,setDocument]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[problem,setProblem]=useState(error);
- const configured=!!supabase&&!!accessEndpoint&&!!accessGym;
- const submit=async(e:React.FormEvent)=>{e.preventDefault();if(busy)return;setBusy(true);setProblem('');try{await signInMember(document,password);}catch(e){setProblem(e instanceof Error?e.message:'No se pudo iniciar sesión. Vuelve a intentarlo.');}finally{setBusy(false);}};
- return <main className="login"><div className="wordmark">ATLANTIC LEAGUE</div><span className="eyebrow">TU GIMNASIO, CONTIGO</span><h1>Tu próxima visita<br/>empieza aquí.</h1><p>Consulta tu membresía, prepara tu entrenamiento y reserva tu próxima clase.</p><Card><h2>Iniciar sesión</h2><p>Tu acceso se habilita automáticamente al registrarte en el gimnasio.</p><form onSubmit={e=>void submit(e)}><label>Cédula<input required inputMode="numeric" autoComplete="username" pattern="[0-9]{5,20}" maxLength={20} value={document} disabled={busy} onChange={e=>setDocument(e.target.value)} placeholder="Tu número de cédula"/></label><label>Contraseña<input required type="password" autoComplete="current-password" value={password} disabled={busy} onChange={e=>setPassword(e.target.value)} placeholder="Tu número de cédula"/></label><p className="small">Ingresa tu cédula en los dos campos.</p><button className="primary" disabled={busy||!configured}>{busy?'Ingresando…':'Iniciar sesión'}</button></form>{!configured&&<p className="small">El acceso todavía no está habilitado en este entorno de pruebas.</p>}{(problem||error)&&<p className="alert" role="alert">{problem||error}</p>}</Card><p className="copyright">Atlantic Tech Software · Piloto privado</p></main>;
-}
-type Action=(action:string,data?:Record<string,unknown>,extended?:boolean)=>Promise<void>;
-
-function Agenda({events,member,disabled,perform}:{events:GymEvent[];member:Membership|null;disabled:boolean;perform:Action}){
- const [query,setQuery]=useState(''),[day,setDay]=useState(''),[onlyMine,setOnlyMine]=useState(false),[past,setPast]=useState(false);
- const filtered=events.filter(e=>(past?new Date(e.starts_at)<new Date():new Date(e.starts_at)>=new Date())&&e.name.toLocaleLowerCase('es').includes(query.toLocaleLowerCase('es'))&&(!onlyMine||e.mine)&&(!day||new Intl.DateTimeFormat('en-CA',{timeZone:e.timezone||undefined,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(e.starts_at))===day));
- return <><div className="heading"><span className="eyebrow">TU GIMNASIO</span><h1>Eventos y clases</h1><p>Encuentra tu próxima actividad.</p></div><Card><label className="toggle">Ver actividades pasadas<input type="checkbox" checked={past} onChange={e=>setPast(e.target.checked)}/></label><label>Buscar actividad<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Nombre de la clase"/></label><label>Fecha<input type="date" value={day} onChange={e=>setDay(e.target.value)}/></label><label className="toggle">Solo mis reservas<input type="checkbox" checked={onlyMine} onChange={e=>setOnlyMine(e.target.checked)}/></label></Card>{filtered.map(e=><EventCard key={e.id} event={e} membership={member} disabled={disabled} perform={perform}/>)}{!filtered.length&&<Empty title="Tu agenda está al día">Las actividades publicadas aparecerán aquí. Prueba otra búsqueda o fecha.</Empty>}</>;
 }
 function PushSettings({gym,enabled}:{gym:string;enabled:boolean}){
  const [status,setStatus]=useState(''),[busy,setBusy]=useState(false),[key,setKey]=useState(import.meta.env.VITE_VAPID_PUBLIC_KEY||'');
@@ -127,6 +122,6 @@ function PushSettings({gym,enabled}:{gym:string;enabled:boolean}){
   if(on){if(await Notification.requestPermission()!=='granted')throw Error('Puedes seguir consultando tus avisos dentro de la app.');const decoded=atob(key.replace(/-/g,'+').replace(/_/g,'/'));const applicationServerKey=Uint8Array.from(decoded,c=>c.charCodeAt(0));const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey});await call('push.subscribe',{gym_id:gym,subscription:sub.toJSON()},true);setStatus('Notificaciones activadas en este dispositivo.');}
   else{const sub=await reg.pushManager.getSubscription();if(sub){await call('push.unsubscribe',{gym_id:gym,endpoint:sub.endpoint},true);await sub.unsubscribe();}setStatus('Notificaciones desactivadas en este dispositivo.');}
  }catch(e){setStatus(e instanceof Error?e.message:'No se pudo cambiar la preferencia.');}finally{setBusy(false);}}
- return <><h3>Notificaciones en tu celular</h3><p className="small">En iPhone, abre la app instalada desde tu pantalla de inicio. Los avisos internos siguen disponibles aunque no actives los push.</p><button disabled={!enabled||!key||!compatible||busy} onClick={()=>void change(true)}>Activar notificaciones</button><button disabled={!enabled||!compatible||busy} onClick={()=>void change(false)}>Desactivar en este dispositivo</button>{(!enabled||!key)&&<p className="small">El envío push todavía no está habilitado en este piloto.</p>}{status&&<p role="status">{status}</p>}</>;
+ return <><h3>Notificaciones en tu celular</h3><p className="small">En iPhone, abre la app instalada desde tu pantalla de inicio. Los avisos internos siguen disponibles aunque no actives los push.</p><button disabled={!enabled||!key||!compatible||busy} onClick={()=>void change(true)}>Activar notificaciones</button><button disabled={!enabled||!compatible||busy} onClick={()=>void change(false)}>Desactivar en este dispositivo</button>{(!enabled||!key)&&<p className="small">Las notificaciones en este dispositivo todavía no están disponibles.</p>}{status&&<p role="status">{status}</p>}</>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><BrowserRouter><PwaEntry>{(authOnly,screen)=><App authOnly={authOnly} installScreen={screen}/>}</PwaEntry></BrowserRouter></React.StrictMode>);

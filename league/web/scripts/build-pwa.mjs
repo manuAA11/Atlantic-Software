@@ -1,9 +1,19 @@
 import {readFile,writeFile,readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-const html=await readFile('dist/index.html','utf8');
-const assets=(await readdir('dist/assets')).map(f=>'/assets/'+f);
-const version=createHash('sha256').update(html).digest('hex').slice(0,16);
-let source=await readFile('src/service-worker.js','utf8');
-source=source.replace('__VERSION__',version).replace('__ASSETS__',JSON.stringify(['/','/index.html','/manifest.webmanifest','/icons/icon-192.png','/icons/icon-512.png',...assets]));
-await writeFile('dist/sw.js',source);
+import {brand} from '../src/brand.mjs';
+async function staticFiles(directory){
+ const files=[];
+ for(const entry of await readdir('dist'+directory,{withFileTypes:true})){
+  const path=directory+'/'+entry.name;
+  if(entry.isDirectory())files.push(...await staticFiles(path));
+  else if(!['/_headers','/_redirects','/sw.js'].includes(path))files.push(path);
+ }
+ return files.sort();
+}
+const files=await staticFiles(''),source=await readFile('src/service-worker.js','utf8');
+const hash=createHash('sha256').update(source).update(JSON.stringify(brand));
+for(const path of files)hash.update(path).update(await readFile('dist'+path));
+const version=hash.digest('hex').slice(0,16);
+const worker=source.replace('__VERSION__',version).replace('__ASSETS__',JSON.stringify(['/',...files])).replace('__BRAND__',JSON.stringify({name:brand.name,icon:brand.icon192}));
+await writeFile('dist/sw.js',worker);
 console.log('Static-only service worker generated: '+version);

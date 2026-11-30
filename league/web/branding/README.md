@@ -1,0 +1,3 @@
+El archivo `ztattuz-original.png` es el logo oficial proporcionado para esta actualización (2048 × 1582 px). No se redibujó ni se generó un logo alternativo.
+
+La región de las letras blancas es x=280..1767, y=667..914. Se recortó el margen negro y se redimensionó manteniendo la proporción. La versión de pantalla tiene 900 px de ancho. Los iconos usan el mismo logo centrado sobre negro: 86% del ancho en 192/512/Apple 180, 76% en maskable 512 para respetar su zona segura y 94% en favicon 32. Los recursos terminados se guardan en `public/branding` y `public/icons`; el build no requiere herramientas de edición de imágenes.

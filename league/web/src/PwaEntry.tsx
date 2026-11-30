@@ -1,6 +1,8 @@
 import React,{createContext,useContext,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {useLocation} from 'react-router';
 import {createInstallController} from './install-runtime.mjs';
+import {Brand,BrandFooter} from './BrandIdentity';
+import {brand} from './brand.mjs';
 import {essentialAccessFlow} from './install-policy.mjs';
 const install=createInstallController(window,navigator,document);
 type WorkerState={update:ServiceWorker|null;applyUpdate:()=>void};
@@ -29,14 +31,14 @@ function InstructionIcon({share=false}:{share?:boolean}){return <svg viewBox="0 
 export function InstallWelcome(){
  const state=useSyncExternalStore(install.subscribe,install.getSnapshot,install.getSnapshot),{environment}=state,{update,applyUpdate}=usePwaUpdate();
  const [notice,setNotice]=useState(''),canonical=location.origin+'/';
- const prompt=async()=>{const outcome=await install.install();setNotice(outcome==='accepted'?'Abre Atlantic League desde el nuevo icono en tu pantalla de inicio.':outcome==='dismissed'?'Puedes instalarla cuando quieras desde el menú de tu navegador.':'Utiliza el menú de tu navegador para añadir la aplicación a tu pantalla de inicio.');};
+ const prompt=async()=>{const outcome=await install.install();setNotice(outcome==='accepted'?`Abre ${brand.name} desde el nuevo icono en tu pantalla de inicio.`:outcome==='dismissed'?'Puedes instalarla cuando quieras desde el menú de tu navegador.':'Utiliza el menú de tu navegador para añadir la aplicación a tu pantalla de inicio.');};
  const copy=async()=>{try{await navigator.clipboard.writeText(canonical);setNotice('Enlace copiado. Ábrelo en el navegador que prefieras para instalar la aplicación.');}catch{setNotice('Mantén pulsado el enlace que aparece abajo para copiarlo y abrirlo en otro navegador.');}};
  return <main className="install-page">
-  <div className="install-brand"><img src="/icons/icon-192.png" alt="Atlantic League" width="64" height="64"/><span>ATLANTIC LEAGUE</span></div>
-  <div className="install-intro"><span className="eyebrow">TU GIMNASIO, CONTIGO</span><h1>Instala Atlantic League en tu celular</h1><p>Accede a tu mensualidad, rutinas, eventos y clases directamente desde tu pantalla de inicio.</p></div>
+  <div className="install-brand"><Brand/></div>
+  <div className="install-intro"><span className="eyebrow">TU GIMNASIO, CONTIGO</span><h1>Instala {brand.name} en tu celular</h1><p>Accede a tu mensualidad, rutinas, eventos y clases directamente desde tu pantalla de inicio.</p></div>
   {environment.embedded&&<section className="card"><h2>Abre el enlace en tu navegador</h2><p>Esta ventana puede tener opciones de instalación limitadas. Busca «Abrir en navegador» en su menú o copia el enlace para abrirlo en un navegador compatible.</p></section>}
   {state.canPrompt&&!environment.embedded&&<button className="primary install-primary" disabled={state.prompting} onClick={()=>void prompt()}><InstructionIcon/> {state.prompting?'Abriendo instalación…':'Instalar aplicación'}</button>}
-  {state.installedNotice&&<p className="success" role="status">Ahora abre Atlantic League desde el nuevo icono de tu pantalla de inicio.</p>}
+  {state.installedNotice&&<p className="success" role="status">Ahora abre {brand.name} desde el nuevo icono de tu pantalla de inicio.</p>}
   <section className="card install-steps" aria-label="Instrucciones de instalación">
    <h2>{environment.os==='ios'?'En iPhone o iPad':environment.os==='android'?'En tu dispositivo Android':'En tu celular'}</h2>
    <ol>{environment.os==='ios'?<>
@@ -45,11 +47,11 @@ export function InstallWelcome(){
    </>:<>
     <li><InstructionIcon/><div><strong>Abre el menú de tu navegador</strong><p>La ubicación y las opciones del menú pueden variar según el navegador.</p></div></li>
     <li><InstructionIcon/><div><strong>Selecciona «Instalar aplicación» o «Añadir a pantalla de inicio»</strong><p>Usa la opción disponible en tu navegador y confirma la instalación.</p></div></li>
-   </>}<li><InstructionIcon/><div><strong>Abre Atlantic League desde el nuevo icono</strong><p>Desde allí podrás iniciar sesión y entrar a tu gimnasio.</p></div></li></ol>
+   </>}<li><InstructionIcon/><div><strong>Abre {brand.name} desde el nuevo icono</strong><p>Desde allí podrás iniciar sesión y entrar a tu gimnasio.</p></div></li></ol>
   </section>
-  <details className="card install-help"><summary>¿No aparece la opción o el icono abre el navegador?</summary><p>Algunos navegadores crean un acceso directo que sigue abriéndose como una página web. Vuelve a añadir Atlantic League desde un navegador que permita instalar aplicaciones y activa «Abrir como app» si aparece.</p>{environment.os==='ios'?<p>Si no encuentras «Añadir a pantalla de inicio», abre el enlace en Safari u otro navegador de iOS que ofrezca esa opción.</p>:<p>En Android, prueba con Chrome u otro navegador compatible. Si no aparece un botón de instalación, revisa las opciones de su menú.</p>}<button onClick={()=>void copy()}>Copiar enlace</button><a href={canonical}>{canonical}</a><p>Después, abre la aplicación desde el icono instalado. Volver a esta pestaña seguirá mostrando estas instrucciones.</p></details>
+  <details className="card install-help"><summary>¿No aparece la opción o el icono abre el navegador?</summary><p>Algunos navegadores crean un acceso directo que sigue abriéndose como una página web. Vuelve a añadir {brand.name} desde un navegador que permita instalar aplicaciones y activa «Abrir como app» si aparece.</p>{environment.os==='ios'?<p>Si no encuentras «Añadir a pantalla de inicio», abre el enlace en Safari u otro navegador de iOS que ofrezca esa opción.</p>:<p>En Android, prueba con Chrome u otro navegador compatible. Si no aparece un botón de instalación, revisa las opciones de su menú.</p>}<button onClick={()=>void copy()}>Copiar enlace</button><a href={canonical}>{canonical}</a><p>Después, abre la aplicación desde el icono instalado. Volver a esta pestaña seguirá mostrando estas instrucciones.</p></details>
   {notice&&<p role="status" className="install-notice">{notice}</p>}
   {update&&<div className="banner">Hay una nueva versión disponible.<button disabled={essentialAccessFlow(location.href)} onClick={applyUpdate}>Actualizar</button></div>}
-  <p className="copyright">© Atlantic Tech Software · Tu gimnasio, contigo</p>
+  <BrandFooter/>
  </main>;
 }

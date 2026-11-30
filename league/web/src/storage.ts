@@ -3,7 +3,7 @@ import {serializedStorage} from './storage-queue';
 const DB='atlantic-league-private-v1';
 let connection:Promise<IDBDatabase>|undefined;
 function database(){
- if(!window.isSecureContext||!crypto.subtle)throw Error('Abre Atlantic League mediante HTTPS para guardar la sesión y los entrenamientos de forma segura.');
+ if(!window.isSecureContext||!crypto.subtle)throw Error('Abre la aplicación mediante HTTPS para guardar la sesión y los entrenamientos de forma segura.');
  return connection??=new Promise<IDBDatabase>((resolve,reject)=>{
   const request=indexedDB.open(DB,1);
   request.onupgradeneeded=()=>{request.result.createObjectStore('records');request.result.createObjectStore('keys');};

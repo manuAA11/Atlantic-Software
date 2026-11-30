@@ -18,13 +18,13 @@ export async function signInMember(document:string,password:string){
  try{
   const response=await fetch(accessEndpoint,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({gym_id:accessGym,document:document.trim(),password}),signal:controller.signal});
   const body=await response.json();
-  if(!response.ok||!body.data?.access_token||!body.data?.refresh_token)throw Error(body.message||'No se pudo iniciar sesión. Revisa tu cédula y contraseña.');
+  if(!response.ok||!body.data?.access_token||!body.data?.refresh_token)throw Error(body.message||'No se pudo iniciar sesión. Revisa tu usuario y contraseña.');
   const {error}=await supabase.auth.setSession(body.data);if(error)throw Error('No se pudo guardar tu sesión. Vuelve a intentarlo.');
  }finally{clearTimeout(timeout);}
 }
 export async function call<T>(action:string,data:Record<string,unknown>={},member=false):Promise<T>{
  const endpoint=memberEndpoint||(member?null:legacyEndpoint);
- if(!supabase||!endpoint)throw Error('Este servicio todavía no está habilitado para el piloto.');
+ if(!supabase||!endpoint)throw Error('Este servicio no está disponible en este momento.');
  if(!navigator.onLine)throw Error('Sin conexión. Conéctate para consultar o confirmar cambios.');
  const {data:auth,error}=await supabase.auth.getSession();
  if(error||!auth.session)throw Error('Tu sesión necesita renovarse. Vuelve a entrar.');
