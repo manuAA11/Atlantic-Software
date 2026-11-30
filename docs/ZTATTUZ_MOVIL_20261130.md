@@ -38,4 +38,16 @@ La instalación física desde iPhone/Android y un acceso real de socio con sus c
 Los nombres/iconos de accesos ya instalados pueden depender de cuándo el sistema operativo actualice el manifest.
 
 ## Build y despliegue
-Build local aprobado. El despliegue se realiza con el workflow existente de Cloudflare después de sus pruebas, build y validación del paquete. Este documento se actualizará con el resultado observado; no constituye por sí solo confirmación de publicación.
+Build local aprobado. El despliegue se realiza con el workflow existente de Cloudflare después de sus pruebas, build y validación del paquete. El resultado observado se documenta a continuación.
+
+## Resultado confirmado del despliegue
+- Publicada: https://atlantic-league.atlanticsoftware11.workers.dev/
+- Commit de aplicación: `2224ef82aaaa04b058129202fa9b57de8edb6ae8`.
+- Versión de Cloudflare: `773eabe2-0221-4da5-800b-ff63976b5cd8`.
+- Tres workflows aprobados: [League Cloudflare release](https://github.com/manuAA11/Atlantic-Software/actions/runs/46492700407), [League member PWA](https://github.com/manuAA11/Atlantic-Software/actions/runs/46492700538) y [Atlantic League isolated validation](https://github.com/manuAA11/Atlantic-Software/actions/runs/46492700703).
+- El workflow repitió las 59 pruebas, build y comprobación del paquete; publicó la versión y verificó por HTTPS sus recursos, metadatos, rutas, CORS y exigencia de autenticación. La sesión temporal del publicador terminó correctamente.
+- Verificación adicional en el sitio real con la sesión existente: identidad ZTATTUZ y Apple title, actualización explícita sin perder sesión, membresía, agenda vacía, rutinas, avisos y perfil cargados sin errores. No se escribieron datos de prueba ni se modificaron las solicitudes/avisos existentes.
+- La prueba de recuperación de sesión real queda acreditada. La introducción de credenciales desde cero contra producción y la instalación física en iPhone/Android siguen pendientes; no se confunden con la aceptación local.
+- Resumen estructurado: `evidence/ztattuz-mobile-20261130/release.json`.
+
+El punto de recuperación anterior queda como historial de la interrupción; esta entrega lo reemplaza como estado actual.

@@ -1,0 +1,74 @@
+{
+  "date": "2026-11-30",
+  "app": "ZTATTUZ",
+  "internalProject": "Atlantic League",
+  "sourceCommit": "2224ef82aaaa04b058129202fa9b57de8edb6ae8",
+  "url": "https://atlantic-league.atlanticsoftware11.workers.dev/",
+  "workerVersion": "773eabe2-0221-4da5-800b-ff63976b5cd8",
+  "workflows": [
+    {
+      "id": 46492700538,
+      "name": "League member PWA",
+      "url": "https://github.com/manuAA11/Atlantic-Software/actions/runs/46492700538",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 46492700703,
+      "name": "Atlantic League isolated validation",
+      "url": "https://github.com/manuAA11/Atlantic-Software/actions/runs/46492700703",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 46492700407,
+      "name": "League Cloudflare release",
+      "url": "https://github.com/manuAA11/Atlantic-Software/actions/runs/46492700407",
+      "status": "completed",
+      "conclusion": "success"
+    }
+  ],
+  "webTests": {
+    "total": 59,
+    "passed": 59,
+    "failed": 0
+  },
+  "build": "PASS — TypeScript, Vite, static PWA generation and Cloudflare dry-run",
+  "publicVerification": "PASS — identity/assets/install metadata, SPA/auth URLs, service-worker headers, expected CORS and authentication requirement",
+  "browserAcceptance": {
+    "local": {
+      "widths": [
+        320,
+        390,
+        1280
+      ],
+      "login": "PASS — isolated fixture sign-in and password toggle",
+      "agenda": "PASS — chronology, published visibility and empty state",
+      "reservations": "PASS — enabled only for scheduled class",
+      "membership": "PASS — absent dates remain unconfirmed",
+      "routinesNoticesProfile": "PASS",
+      "productionFixturesExcluded": true
+    },
+    "production": {
+      "existingSessionRestore": "PASS",
+      "updateAndSessionRetention": "PASS",
+      "brandingAndAppleTitle": "PASS",
+      "membershipAgendaRoutinesNoticesProfile": "PASS — existing account, reads only",
+      "consoleErrors": 0
+    }
+  },
+  "limitations": [
+    "Physical installation on iPhone and Android remains unverified.",
+    "A fresh credential entry against the live member service was not performed; the existing session was recovered and retained, and the authentication mechanism passed its existing regressions.",
+    "Rollout eligibility settings were intentionally preserved."
+  ],
+  "noDatabaseOrCriticalServiceChanges": true,
+  "noProductionTestRecordsCreated": true,
+  "noNewPollingOrBrandNetworkCalls": true,
+  "bundleWarning": "Non-blocking Vite main chunk warning; roughly 525 kB uncompressed, comparable to previous 522 kB.",
+  "screenshots": [
+    "login-320.jpg",
+    "login-1280.jpg",
+    "agenda-empty-320.jpg"
+  ]
+}

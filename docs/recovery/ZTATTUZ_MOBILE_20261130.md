@@ -1,3 +1,5 @@
+> **Estado actualizado:** esta copia es histórica. La actualización ya fue publicada y verificada; consulta [la entrega actual](../ZTATTUZ_MOVIL_20261130.md).
+
 # ZTATTUZ móvil — punto de recuperación (30 de noviembre de 2026)
 
 Estado: **incompleto; no publicado**. El entorno de ejecución se desconectó durante la validación.
