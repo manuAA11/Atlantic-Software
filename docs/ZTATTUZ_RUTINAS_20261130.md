@@ -16,7 +16,7 @@ Antes, una carga de esta pantalla solicitaba gym.routines, gym.templates y gym.c
 La proyección existente filtra gym_id y active; no se agregan peticiones de detalle al desplegar una tarjeta, polling ni cachés de datos personales.
 
 ## Validación
-- 63/63 pruebas web aprobadas, incluidas cuatro regresiones de la nueva pantalla y su carga única.
+- 66/66 pruebas web aprobadas, incluidas cuatro regresiones de la nueva pantalla y su carga única.
 - TypeScript, Vite y generación de la PWA aprobados; sin dependencias nuevas. Se conserva la advertencia no bloqueante de tamaño del bundle, que se redujo ligeramente.
 - Navegador con transporte local en memoria: rutina publicada desplegable, ejercicios/series/repeticiones/descansos/indicaciones, estado vacío, ausencia de buscador/catálogo/planes asignados, sin errores de consola ni desbordamiento a 320/1280 px.
 - El bundle de producción no incluye los fixtures de aceptación.
@@ -28,3 +28,6 @@ El resto de la aplicación y el backend conservan su funcionamiento.
 
 ## Publicación
 Pendiente del resultado del workflow y de la comprobación del sitio público; se registrará a continuación.
+
+## Ajuste de verificación
+La primera publicación terminó correctamente, pero el verificador recibió temporalmente la página HTML de la versión anterior en un edge de Cloudflare. El navegador confirmó la pantalla nueva en producción. Se corrigió el verificador para esperar el nombre exacto del bundle generado por el build, con reintentos acotados; se agregaron tres regresiones para no aceptar una versión vieja sólo porque conserva el mismo título.

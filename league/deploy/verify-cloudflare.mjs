@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {request} from 'node:https';
+import {readFile} from 'node:fs/promises';
+import {waitForReleaseShell} from './verify-shell.mjs';
 import {brand} from '../web/src/brand.mjs';
 const title='<title>'+brand.name+'</title>';
 const origin='https://atlantic-league.atlanticsoftware11.workers.dev';
@@ -16,11 +18,9 @@ function http(url,{method='GET',headers={},body}={}){
   if(body)req.write(body);req.end();
  });
 }
-let root;
-for(let attempt=0;attempt<5;attempt++){
- try{root=await http(origin+'/',{headers:{Accept:'text/html','Sec-Fetch-Mode':'navigate'}});if(root.status===200&&root.text.includes(title))break;}catch(error){if(attempt===4)throw error;}
- await new Promise(resolve=>setTimeout(resolve,3000));
-}
+const reviewedHtml=await readFile(new URL('../web/dist/index.html',import.meta.url),'utf8');
+const expectedScript=reviewedHtml.match(/src="(\/assets\/[^"\s]+\.js)"/)?.[1];assert.ok(expectedScript,'A reviewed build is required');
+const root=await waitForReleaseShell(()=>http(origin+'/',{headers:{Accept:'text/html','Sec-Fetch-Mode':'navigate'}}),expectedScript);
 assert.equal(root?.status,200);assert.ok(root.text.includes(title),'The public URL must serve League, not a placeholder');
 const shell=await http(origin+'/');assert.equal(shell.status,200);assert.ok(shell.text.includes(title));
 const directIndex=await http(origin+'/index.html');assert.equal(directIndex.status,200);
@@ -29,7 +29,7 @@ const metadata=JSON.parse(manifest.text);assert.equal(metadata.display,'standalo
 assert.ok(root.text.includes('name="apple-mobile-web-app-title" content="'+brand.name+'"'));assert.ok(root.text.includes(brand.appleIcon));
 const worker=await http(origin+'/sw.js');assert.equal(worker.status,200);assert.ok(worker.text.includes('atlantic-league-web-static-'));assert.ok(!worker.text.includes('__VERSION__'));assert.ok(!worker.text.includes('__BRAND__'));assert.ok(worker.text.includes(brand.name));assert.match(String(worker.headers['cache-control']),/no-cache/);
 assert.equal(worker.headers['service-worker-allowed'],'/');
-const script=root.text.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];assert.ok(script);
+const script=root.text.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];assert.equal(script,expectedScript);
 const bundle=await http(origin+script);assert.equal(bundle.status,200);assert.ok(bundle.text.includes('Instala '));assert.ok(bundle.text.includes('/functions/v1/atlantic-league-member-access'));assert.ok(bundle.text.includes('Entradas disponibles'));assert.ok(bundle.text.includes('Entradas consumidas'));assert.ok(bundle.text.includes('Renovar membresía'));assert.ok(bundle.text.includes('Evento cancelado'));assert.ok(bundle.text.includes(brand.footer));assert.ok(bundle.text.includes('Rutinas del gimnasio'));assert.ok(!bundle.text.includes('Mis planes asignados'));assert.ok(!bundle.text.includes('Buscar ejercicio'));assert.ok(bundle.text.includes('Todavía no hay actividades programadas.'));assert.ok(bundle.text.includes(brand.renewalWhatsApp));assert.ok(!bundle.text.includes('Piloto privado'));assert.ok(!bundle.text.includes('Ingresa tu cédula en los dos campos'));
 for(const path of [brand.logo,brand.appleIcon,brand.favicon]){const asset=await http(origin+path,{method:'HEAD'});assert.equal(asset.status,200);assert.match(String(asset.headers['content-type']),/image\/png/);}
 for(const icon of metadata.icons){const result=await http(new URL(icon.src,origin),{method:'HEAD'});assert.equal(result.status,200);assert.match(String(result.headers['content-type']),/image\/png/);}
