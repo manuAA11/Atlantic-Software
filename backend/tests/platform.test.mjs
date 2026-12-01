@@ -37,3 +37,15 @@ test('method and size are bounded',async()=>{
  const f=fixture();assert.equal((await f.handler(new Request('https://core.invalid/'))).status,405);
  assert.equal((await f.handler(f.request({extra:'x'.repeat(9000)}))).status,413);
 });
+test('hardware diagnostics use the authenticated source gym, never supplied identity',async()=>{
+ const f=fixture();const events=[{id:'synthetic',category:'FINGERPRINT',event:'reader_ready',fields:{}}];
+ assert.equal((await f.handler(f.request({operation:'diagnostics',gym_id:'attacker',events}))).status,200);
+ const call=f.calls.find(c=>c.name==='core_ingest_diagnostics');
+ assert.equal(call.args.p_gym_id,'server-gym-id');assert.deepEqual(call.args.p_events,events);
+ assert.equal(f.calls.some(c=>c.name==='core_client_snapshot'),false);
+});
+test('hardware diagnostic batch is bounded and requires source authentication',async()=>{
+ const f=fixture();
+ assert.equal((await f.handler(f.request({operation:'diagnostics',events:Array(13).fill({})}))).status,400);
+ assert.equal((await f.handler(f.request({operation:'diagnostics',events:[]} ,{}))).status,401);
+});

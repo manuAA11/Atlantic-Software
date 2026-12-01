@@ -24,6 +24,14 @@ export function createCoreHandler({core,fetcher=fetch}) {
    if(!user?.id)return response({error:'LOGIN_REQUIRED'},401);
    const context=await source.rpc(config.context_rpc);
    if(!context?.gym_id||!['admin','receptionist'].includes(context.role)||context.enabled===false)return response({error:'NOT_AUTHORIZED'},403);
+   if(body.operation==='diagnostics') {
+    if(!Array.isArray(body.events)||body.events.length>12)return response({error:'INVALID_DIAGNOSTICS'},400);
+    const result=await core.rpc('core_ingest_diagnostics',{
+     p_project_ref:body.project_ref,p_gym_id:context.gym_id,p_device_id:body.device_id,p_events:body.events,
+    });
+    return response(result);
+   }
+   if(body.operation && body.operation!=='snapshot')return response({error:'INVALID_OPERATION'},400);
    const result=await core.rpc('core_client_snapshot',{
     p_project_ref:body.project_ref,p_gym_id:context.gym_id,p_user_id:user.id,
     p_device_id:body.device_id,p_metadata:body.metadata||{},p_read_id:body.read_id||null,

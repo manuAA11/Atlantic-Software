@@ -21,6 +21,7 @@ import threading
 import time
 from uuid import uuid4
 from zoneinfo import ZoneInfo
+from common import hardware_diagnostics as diagnostics
 
 RELAY_ON = bytes.fromhex('A0 01 01 A2')
 RELAY_OFF = bytes.fromhex('A0 01 00 A1')
@@ -410,7 +411,8 @@ class DoorController:
                 return False
             self._pending = True
             self._cancel.clear()
-            self._commands.put_nowait((kind, config, payload, self.clock(), self._generation))
+            self._commands.put_nowait((kind, config, payload, self.clock(), self._generation, diagnostics.attempt_id()))
+            self._record('relay_queued', port=config.port, reason=kind)
             return True
 
     def secure(self):
@@ -506,12 +508,15 @@ class DoorController:
         if self._stop.is_set() or generation != self._generation or self.store.load() != config:
             return
         if self._fault and kind != 'secure':
+            self._record('relay_skipped', reason='fault')
             self._status('Relé pendiente de restablecer. No se reenvía una liberación.', 'warning')
             return
         if self.clock() - created > 2:
+            self._record('relay_skipped', reason='expired')
             self._status('La orden caducó. No se abrió la puerta con una respuesta retrasada.', 'warning'); return
         with equipment_lock(self.store.folder, config.port):
             if kind == 'access' and not self._claim(*payload):
+                self._record('relay_skipped', reason='duplicate')
                 self._status('Entrada repetida: no se envió otra apertura.', 'warning'); return
             try: connection = self.transport(config)
             except Exception as error:
@@ -560,6 +565,8 @@ class DoorController:
         return dict(value, port=config.port or 'Sin configurar', seconds=config.seconds, enabled=config.enabled)
 
     def _record(self, event, **fields):
+        from common.hardware_diagnostics import record as remote_record
+        remote_record('RELAY', event, **fields)
         # Only whitelisted technical fields; no biometric data, names or tokens.
         allowed = {'port', 'reason', 'command', 'state', 'member_id', 'decision', 'error', 'stage',
                    'error_type', 'errno', 'winerror'}
@@ -608,8 +615,10 @@ class DoorController:
                     check_at = self.clock() + 2
                 continue
             try:
-                self._execute(*command)
+                diagnostics.attempt(command[5])
+                self._execute(*command[:5])
             except RelayBusy:
+                self._record('relay_skipped', reason='busy')
                 self._status('Otra ventana está usando el relé. No se acumuló una apertura.', 'warning')
             except Exception as error:
                 # No registrar documentos, nombres ni plantillas biométricas.

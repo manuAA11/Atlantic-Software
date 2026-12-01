@@ -5,6 +5,10 @@ import platform
 import re
 import struct
 import threading
+import os
+import time
+from pathlib import Path
+from common.hardware_diagnostics import DiagnosticQueue, configure
 from urllib.parse import urlsplit
 
 import httpx
@@ -39,6 +43,15 @@ class CoreClient:
         except Exception:pass # Invalid/unreadable cache is never an explicit suspension.
         self.update_status='NO_UPDATE'
         self.hardware_metadata={}
+        configure(None)
+        self.diagnostics = None
+        if endpoint and os.environ.get('GYMSOFT_OFFLINE_QA') != '1' and store is None:
+            try:
+                folder = Path(os.environ.get('LOCALAPPDATA', str(Path.home()/'.local/share'))) / 'GymControl' / 'diagnostics'
+                self.diagnostics = DiagnosticQueue(folder, namespace)
+                configure(self.diagnostics)
+                self.diagnostics.add('FINGERPRINT', 'diagnostics_started')
+            except Exception: pass
 
     def validate(self, value):
         if not isinstance(value,dict) or value.get('gym_id')!=self.cloud.gym_id:
@@ -85,6 +98,15 @@ class CoreClient:
                 # Never clear valid cached license or close the application for this.
                 return self.snapshot
 
+    def send_diagnostics(self, events):
+        session = self.cloud.client.auth.get_session()
+        if not session: raise PermissionError('La sesión necesita autenticación.')
+        response = self.http.post(self.endpoint, headers={'Authorization': 'Bearer '+session.access_token},
+            json=dict(project_ref=self.project_ref, device_id=self.device_id,
+                      operation='diagnostics', events=events))
+        response.raise_for_status()
+        return response.json()
+
     def require_operation(self):
         value=self.snapshot
         if value and (value['license_status'] in {'SUSPENDED','CANCELLED'} or value['status'] in {'SUSPENDED','CANCELLED'} or value['device_status']=='REVOKED'):
@@ -100,9 +122,16 @@ class CoreClient:
         if not self.endpoint or (self.thread and self.thread.is_alive()):return
         self.stop_event.clear()
         def run():
-            self.sync()
-            while not self.stop_event.wait(300):self.sync()
+            next_snapshot = 0
+            while not self.stop_event.is_set():
+                if time.monotonic() >= next_snapshot:
+                    self.sync()
+                    next_snapshot = time.monotonic() + 300
+                if self.diagnostics:
+                    self.diagnostics.flush(self.send_diagnostics)
+                if self.stop_event.wait(15): break
         self.thread=threading.Thread(target=run,name='Atlantic-Core',daemon=True);self.thread.start()
 
     def close(self):
         self.stop_event.set()
+        if self.diagnostics: configure(None)

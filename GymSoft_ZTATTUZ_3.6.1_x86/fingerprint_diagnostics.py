@@ -26,6 +26,8 @@ def log_path():
 
 def record(phase, error=None):
     if os.environ.get('GYMSOFT_OFFLINE_QA') == '1': return
+    from common.hardware_diagnostics import record as remote_record
+    remote_record('FINGERPRINT', phase, error)
     try:
         logger = logging.getLogger('GymSoft.huellas')
         if not logger.handlers:

@@ -166,6 +166,17 @@ class ServiceTests(unittest.TestCase):
         self.service.last[9]-=11
         self.reader.samples.put(T);time.sleep(.17)
         self.assertEqual(len(self.calls),1)
+    def test_next_person_is_not_discarded_when_driver_misses_removal(self):
+        second = T + b'second'
+        self.start(Store({9:T,10:second}))
+        self.reader.match = lambda sample, templates: [i for i,value in enumerate(templates) if value==sample]
+        self.reader.present = True
+        self.service.pause(False)
+        self.reader.samples.put(T); until(lambda:len(self.calls)==1)
+        self.reader.samples.put(second); until(lambda:len(self.calls)==2)
+        self.assertEqual([args[0] for args in self.calls], [9,10])
+        self.assertTrue(self.service.enabled.is_set())
+
     def test_cloud_failure_does_not_close_usb_reader(self):
         class Failing(Store):
             def save(self,value):raise ConnectionError('offline')

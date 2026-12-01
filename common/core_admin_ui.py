@@ -44,6 +44,7 @@ class CoreAdmin(tk.Toplevel):
         tabs = ttk.Notebook(body); tabs.pack(fill='both', expand=True)
         self.tables = {}
         definitions = {
+            'diagnostics': ('Diagnóstico remoto', [('occurred_at','Hora',180),('device_name','Equipo',160),('category','Área',110),('event','Evento',190),('fields','Detalle técnico',350)]),
             'payments': ('Pagos', [('paid_at','Fecha real',170),('amount','Monto',130),('period','Período',210),('method','Método',140),('reference','Referencia',220)]),
             'devices': ('Dispositivos', [('device_name','Equipo',180),('architecture','Arquitectura',140),('app_version','Versión',100),('status','Estado',120),('last_seen','Última conexión',180)]),
             'notifications': ('Avisos', [('title','Título',200),('type','Tipo',120),('message','Mensaje',400),('expires_at','Vencimiento',180)]),
@@ -93,13 +94,18 @@ class CoreAdmin(tk.Toplevel):
             self.summary.configure(text=f"{row['name']} · ID: {row['gym_id']} · {row['license_status']} · Renovación: día {sub['renewal_day']} · {sub['price']} {sub['currency']}\nSin suspensión automática por pagos pendientes. Estado y licencia se administran explícitamente.")
             for key, tree in self.tables.items():
                 tree.delete(*tree.get_children())
-                for item in detail[key]:
-                    if key == 'payments':
+                for item in detail.get(key, []):
+                    if key == 'diagnostics': values=tuple(item.get(k, '') if k!='fields' else json.dumps(item.get(k,{}),ensure_ascii=False) for k in ('occurred_at','device_name','category','event','fields'))
+                    elif key == 'payments':
                         values=(item['paid_at'], item['amount'], item['period_start']+' → '+item['period_until']+' (fin exclusivo)', item['payment_method'], item['reference'])
                     elif key == 'devices': values=tuple(item.get(k, '') for k in ('device_name','architecture','app_version','status','last_seen'))
                     else: values=tuple(item.get(k, '') for k in ('title','type','message','expires_at'))
                     tree.insert('', 'end', iid=str(item.get('id') or item['device_id']), values=values)
-        self.run(lambda: self.call('detail', {'gym_id': target}), render)
+        def fetch_detail():
+            detail = self.call('detail', {'gym_id': target})
+            detail['diagnostics'] = self.owner.cloud.client.rpc('core_read_diagnostics', {'p_gym_id':target,'p_limit':100}).execute().data
+            return detail
+        self.run(fetch_detail, render)
 
     def form(self, title, fields):
         from owner_panel import Form

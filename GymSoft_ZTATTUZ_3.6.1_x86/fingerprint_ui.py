@@ -60,6 +60,13 @@ class FingerprintPanel:
                     paused = (not self.controller.enabled.get() or not getattr(self.root,'ready',True)
                               or bool(grab_path(self.root)) or bool(self.window and self.window.winfo_exists()))
                     self.service.pause(paused)
+                    reason = ('disabled' if not self.controller.enabled.get() else
+                              'not_ready' if not getattr(self.root, 'ready', True) else
+                              'dialog' if paused else 'active')
+                    if getattr(self, '_pause_reason', None) != reason:
+                        from common.hardware_diagnostics import record as remote_record
+                        remote_record('FINGERPRINT', 'reader_paused' if paused else 'reader_resumed', reason=reason)
+                        self._pause_reason = reason
                 except Exception as error:
                     self.service.pause(True)
                     self._poll_failure('pause', error)

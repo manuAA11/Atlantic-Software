@@ -4,6 +4,7 @@ import threading
 import time
 from digitalpersona_native import NativeReader, BadScan, ReaderBusy, ReaderError
 from fingerprint_diagnostics import record
+from common.hardware_diagnostics import attempt, record as remote_record
 
 
 class FingerprintService:
@@ -18,7 +19,7 @@ class FingerprintService:
         self.last = {}; self._status = None; self.cancel_event = threading.Event()
         self.reader = None; self.target = None; self.phase = None; self.pending = None
         self.enrollment_open = False; self.samples = 0; self.deadline = 0
-        self.release_at = None; self.templates = {}; self.synced = False
+        self.release_at = None; self.release_client = None; self.templates = {}; self.synced = False
         self.baseline = None
         self.thread = threading.Thread(target=self.run, daemon=True, name='DigitalPersonaReader')
 
@@ -186,6 +187,8 @@ class FingerprintService:
                         self.end('failed', 'No se completó la lectura a tiempo. No se guardó una nueva huella. Retira el dedo y vuelve a registrar siguiendo cada indicación.')
                     if not self.enabled.is_set() and self.target is None:
                         self.stop_event.wait(.15); continue
+                    epoch = self.epoch
+                    sample = None
                     if self.release_at is not None:
                         # Some drivers retain finger_detected after the finger was
                         # removed. A stale flag must not block capture indefinitely.
@@ -197,13 +200,24 @@ class FingerprintService:
                                 # every cooldown period. Probe the sensor when
                                 # its status is stale, but discard repeat images
                                 # until it reports absence or capture times out.
-                                if self.reader.read() is not None:
-                                    self.status('Retira el dedo del lector antes de registrar otra entrada.')
-                                    self.stop_event.wait(.12); continue
+                                probe = self.reader.read()
+                                if probe is not None:
+                                    keys = list(self.templates)
+                                    hits = self.reader.match(probe, list(self.templates.values()))
+                                    if len(hits) != 1 or keys[hits[0]] == self.release_client:
+                                        record('release_wait')
+                                        self.status('Retira el dedo del lector antes de registrar otra entrada.')
+                                        self.stop_event.wait(.12); continue
+                                    # A different recognized finger proves a new person is
+                                    # present even when the driver missed the removal event.
+                                    # Process this image once; never discard the next person.
+                                    sample = probe
+                                    record('release_recovered')
                         self.release_at = None
-                    epoch = self.epoch; sample = self.reader.read()
+                    if sample is None: sample = self.reader.read()
                     if sample is None:
                         self.stop_event.wait(.03); continue
+                    attempt()
                     self.release_at = time.monotonic()
                     if self.stop_event.is_set(): break
                     if self.target is not None:
@@ -218,7 +232,7 @@ class FingerprintService:
                         message = 'Huella no reconocida. Regístrala o vuelve a colocar el dedo.' if not hits else 'Lectura ambigua. Vuelve a colocar el dedo.'
                         if self._status != message: self.events.put(('unrecognized', message))
                         self.status(message); continue
-                    client = keys[hits[0]]; now = time.monotonic()
+                    client = keys[hits[0]]; self.release_client = client; now = time.monotonic()
                     if now - self.last.get(client, -100) < 10: continue
                     if epoch != self.epoch or not self.enabled.is_set(): continue
                     self.last[client] = now
@@ -230,6 +244,7 @@ class FingerprintService:
                         if not isinstance(result, dict) or result.get('result') not in ('PERMITIDA', 'DENEGADA'):
                             raise ValueError('No se recibió un resultado de entrada válido.')
                         if result['result'] == 'DENEGADA': self.last.pop(client, None)
+                        remote_record('ACCESS', 'server_decision', decision=result['result'])
                         self.events.put(('access', result)); self.status('Entrada comprobada. Retira el dedo.')
                         record('checkin_response')
                     except Exception as error:
