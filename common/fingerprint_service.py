@@ -148,6 +148,7 @@ class FingerprintService:
             if sys.platform == 'win32':
                 lease = ReaderLease()
                 while not self.stop_event.is_set() and not lease.acquire():
+                    record('reader_lease_busy')
                     self.status('El lector está activo en otra aplicación. Ciérrala para utilizarlo aquí.')
                     try:
                         kind, value = self.commands.get_nowait()
@@ -251,6 +252,7 @@ class FingerprintService:
                         record('checkin_uncertain', error); self.pause(True)
                         self.events.put(('uncertain', 'No se pudo confirmar la entrada. Revisa el historial antes de reactivar la lectura.'))
                 except ReaderBusy as error:
+                    record('reader_busy', error)
                     self.status(str(error)); self.stop_event.wait(.2)
                 except BadScan as error:
                     self.status(str(error)); record('capture_quality', error)
