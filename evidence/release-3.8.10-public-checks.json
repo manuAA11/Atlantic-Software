@@ -1,0 +1,30 @@
+{
+  "version": "3.8.10",
+  "source_commit": "af620a1826e2856abc89e3e049dd1b75a4822b77",
+  "windows_validation_url": "https://github.com/manuAA11/Atlantic-Software/actions/runs/46733709065",
+  "publication_url": "https://github.com/manuAA11/Atlantic-Software/actions/runs/46733709085",
+  "release_url": "https://github.com/manuAA11/Atlantic-Software/releases/tag/atlantic-gym-3.8.10-piloto",
+  "status": "PASS",
+  "final": false,
+  "physical_hardware_verified": false,
+  "downloads": [
+    {
+      "file": "AtlanticGym_Actualizar_3.8.10_x64_proveedor2.exe",
+      "bytes": 95751723,
+      "sha256": "73ff0011fd89844f231e847eaa756c8fbb6240c72844812d50ea9284c8c34f8e",
+      "status": "PASS"
+    },
+    {
+      "file": "AtlanticGym_Actualizar_3.8.10_x64.exe",
+      "bytes": 177897454,
+      "sha256": "c86713c54842c1ccf9dcbc1de5956545fa514b4828ce3c06341744daf57116a2",
+      "status": "PASS"
+    },
+    {
+      "file": "AtlanticGym_Actualizar_3.8.10_x86.exe",
+      "bytes": 98105249,
+      "sha256": "3ea2dcb7769402704a65ef688796f217c3121c61e18fe1ec374f8a4b95df6262",
+      "status": "PASS"
+    }
+  ]
+}
