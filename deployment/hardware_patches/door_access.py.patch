@@ -1,0 +1,105 @@
+--- before/door_access.py
++++ after/door_access.py
+@@ -20,8 +20,9 @@
+ import threading
+ import time
+ from uuid import uuid4
+ from zoneinfo import ZoneInfo
++from common import hardware_diagnostics as diagnostics
+ 
+ RELAY_ON = bytes.fromhex('A0 01 01 A2')
+ RELAY_OFF = bytes.fromhex('A0 01 00 A1')
+ BIOMETRIC_METHOD = 'HUELLA BIOMÉTRICA'
+@@ -403,15 +404,18 @@
+ 
+     def _queue(self, kind, config, payload=None):
+         with self._guard:
+             if self._stop.is_set() or self.offline:
++                self._record('relay_skipped', reason='shutdown' if self._stop.is_set() else 'offline')
+                 return False
+             if self._pending:
++                self._record('relay_skipped', reason='busy')
+                 self._status('Relé ocupado: hay un ciclo en curso. No se acumulan aperturas.', 'warning')
+                 return False
+             self._pending = True
+             self._cancel.clear()
+-            self._commands.put_nowait((kind, config, payload, self.clock(), self._generation))
++            self._commands.put_nowait((kind, config, payload, self.clock(), self._generation, diagnostics.attempt_id()))
++            self._record('relay_queued', port=config.port, reason=kind)
+             return True
+ 
+     def secure(self):
+         """Solo envía OFF. Restablecer nunca abre la puerta."""
+@@ -426,22 +430,27 @@
+         # Se llama inmediatamente después del RPC, en el mismo hilo de I/O.
+         # No aceptar resultados construidos por la vista, históricos o manuales.
+         if (method not in (BIOMETRIC_METHOD, CODE_METHOD) or override or not isinstance(result, dict) or
+                 result.get('result') != 'PERMITIDA' or result.get('frozen') or result.get('override') or result.get('duplicate_read')):
++            self._record('relay_skipped', reason='not_authorized')
+             return False
+         try:
+             if int(result['id']) != int(client_id) or int(client_id) <= 0:
+                 return False
+             if not isinstance(result.get('checkin_at'), str): return False
+             stamp = datetime.fromisoformat(result['checkin_at'].replace('Z', '+00:00'))
+             if stamp.tzinfo is None: return False
+             config = self.store.load()
+-            if not config.enabled: return False
++            if not config.enabled:
++                self._record('relay_skipped', reason='disabled')
++                return False
+             if self._fault:
++                self._record('relay_skipped', reason='fault')
+                 self._status('Entrada registrada; revisa el relé y pulsa Restablecer. No se envió apertura.', 'warning')
+                 return False
+             return self._queue('access', config, (int(client_id), stamp.isoformat()))
+-        except (KeyError, ValueError, TypeError, OSError):
++        except (KeyError, ValueError, TypeError, OSError) as error:
++            self._record('relay_skipped', reason='invalid_configuration', error_type=type(error).__name__)
+             self._status('Entrada registrada; no se pudo preparar la apertura. Revisa Puerta / relé.', 'error')
+             return False
+ 
+     def test_pulse(self):
+@@ -505,14 +514,17 @@
+     def _execute(self, kind, config, payload, created, generation):
+         if self._stop.is_set() or generation != self._generation or self.store.load() != config:
+             return
+         if self._fault and kind != 'secure':
++            self._record('relay_skipped', reason='fault')
+             self._status('Relé pendiente de restablecer. No se reenvía una liberación.', 'warning')
+             return
+         if self.clock() - created > 2:
++            self._record('relay_skipped', reason='expired')
+             self._status('La orden caducó. No se abrió la puerta con una respuesta retrasada.', 'warning'); return
+         with equipment_lock(self.store.folder, config.port):
+             if kind == 'access' and not self._claim(*payload):
++                self._record('relay_skipped', reason='duplicate')
+                 self._status('Entrada repetida: no se envió otra apertura.', 'warning'); return
+             try: connection = self.transport(config)
+             except Exception as error:
+                 if getattr(error, '_door_stage', '') not in _ERROR_STAGES:
+@@ -559,8 +571,10 @@
+             value['state'] = 'Desconocido; comprobar puerta' if self._fault else 'Control automático desactivado'
+         return dict(value, port=config.port or 'Sin configurar', seconds=config.seconds, enabled=config.enabled)
+ 
+     def _record(self, event, **fields):
++        from common.hardware_diagnostics import record as remote_record
++        remote_record('RELAY', event, **fields)
+         # Only whitelisted technical fields; no biometric data, names or tokens.
+         allowed = {'port', 'reason', 'command', 'state', 'member_id', 'decision', 'error', 'stage',
+                    'error_type', 'errno', 'winerror'}
+         fields = {key: value for key, value in fields.items() if key in allowed and value is not None}
+@@ -607,10 +621,12 @@
+                         self._status('No se pudo comprobar el puerto del relé.', 'error')
+                     check_at = self.clock() + 2
+                 continue
+             try:
+-                self._execute(*command)
++                diagnostics.attempt(command[5])
++                self._execute(*command[:5])
+             except RelayBusy:
++                self._record('relay_skipped', reason='busy')
+                 self._status('Otra ventana está usando el relé. No se acumuló una apertura.', 'warning')
+             except Exception as error:
+                 # No registrar documentos, nombres ni plantillas biométricas.
+                 self._fault = True

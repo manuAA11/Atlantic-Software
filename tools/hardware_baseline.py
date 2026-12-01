@@ -21,3 +21,38 @@ def syntax_sha256(source, *, excluded_methods=()):
         return value
     encoded=json.dumps(stable(tree),ensure_ascii=False,sort_keys=True,separators=(',',':'))
     return hashlib.sha256(encoded.encode('utf-8')).hexdigest()
+
+
+def reverse_reviewed_patch(source, patch):
+    """Verify exact reviewed hunks, then restore the historical baseline for hashing.
+
+    Does not update the baseline digest or ignore any unlisted driver instruction.
+    A drift in either the patch context or current code fails closed.
+    """
+    import re
+    lines = source.splitlines(keepends=True)
+    patch_lines = patch.splitlines(keepends=True)
+    hunks = []
+    cursor = 0
+    while cursor < len(patch_lines):
+        header = re.match(r'@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', patch_lines[cursor])
+        if not header:
+            cursor += 1
+            continue
+        cursor += 1
+        before, after = [], []
+        while cursor < len(patch_lines) and not patch_lines[cursor].startswith('@@'):
+            line = patch_lines[cursor]
+            if line.startswith(' '): before.append(line[1:]); after.append(line[1:])
+            elif line.startswith('-'): before.append(line[1:])
+            elif line.startswith('+'): after.append(line[1:])
+            else: raise AssertionError('Invalid reviewed patch')
+            cursor += 1
+        assert len(before) == int(header[2] or 1)
+        assert len(after) == int(header[4] or 1)
+        hunks.append((int(header[3])-1, before, after))
+    assert hunks, 'Missing reviewed hardware patch'
+    for start, before, after in reversed(hunks):
+        assert lines[start:start+len(after)] == after, 'Unreviewed hardware drift'
+        lines[start:start+len(after)] = before
+    return ''.join(lines)

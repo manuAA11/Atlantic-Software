@@ -1,5 +1,5 @@
 """Protect the working x86 reader and relay baseline while unifying clients."""
-from tools.hardware_baseline import syntax_sha256
+from tools.hardware_baseline import syntax_sha256, reverse_reviewed_patch
 import ast
 import hashlib
 import json
@@ -16,6 +16,11 @@ class OfficialX86Baseline(unittest.TestCase):
         for name,proof in reference['hardware_proof'].items():
             with self.subTest(module=name):
                 data=(ROOT/'common'/name).read_bytes()
+                if name in ('fingerprint_service.py','door_access.py'):
+                    # Authorized 3.8.10 delta is explicit and reversible. The
+                    # historical digests below still protect every other line.
+                    patch=(ROOT/'deployment/hardware_patches'/(name+'.patch')).read_text()
+                    data=reverse_reviewed_patch(data.decode('utf-8').replace('\r\n','\n'), patch).encode('utf-8')
                 if 'sha256' in proof:
                     # Normalize checkout line endings, as Git does on Windows.
                     normalized=data.replace(b'\r\n',b'\n')

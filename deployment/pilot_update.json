@@ -4,5 +4,5 @@
   "publish": true,
   "final": false,
   "notes": "Diagnóstico remoto privado de huella, autorización y relé, con cola persistente, reintento y protección de datos. Recupera la siguiente persona cuando el controlador conserva el indicador de dedo presente. Conserva deduplicación y autorización en servidor. Actualización opcional; comprobación física pendiente.",
-  "publication_attempt": 1
+  "publication_attempt": 2
 }

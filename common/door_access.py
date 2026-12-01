@@ -405,8 +405,10 @@ class DoorController:
     def _queue(self, kind, config, payload=None):
         with self._guard:
             if self._stop.is_set() or self.offline:
+                self._record('relay_skipped', reason='shutdown' if self._stop.is_set() else 'offline')
                 return False
             if self._pending:
+                self._record('relay_skipped', reason='busy')
                 self._status('Relé ocupado: hay un ciclo en curso. No se acumulan aperturas.', 'warning')
                 return False
             self._pending = True
@@ -429,6 +431,7 @@ class DoorController:
         # No aceptar resultados construidos por la vista, históricos o manuales.
         if (method not in (BIOMETRIC_METHOD, CODE_METHOD) or override or not isinstance(result, dict) or
                 result.get('result') != 'PERMITIDA' or result.get('frozen') or result.get('override') or result.get('duplicate_read')):
+            self._record('relay_skipped', reason='not_authorized')
             return False
         try:
             if int(result['id']) != int(client_id) or int(client_id) <= 0:
@@ -437,12 +440,16 @@ class DoorController:
             stamp = datetime.fromisoformat(result['checkin_at'].replace('Z', '+00:00'))
             if stamp.tzinfo is None: return False
             config = self.store.load()
-            if not config.enabled: return False
+            if not config.enabled:
+                self._record('relay_skipped', reason='disabled')
+                return False
             if self._fault:
+                self._record('relay_skipped', reason='fault')
                 self._status('Entrada registrada; revisa el relé y pulsa Restablecer. No se envió apertura.', 'warning')
                 return False
             return self._queue('access', config, (int(client_id), stamp.isoformat()))
-        except (KeyError, ValueError, TypeError, OSError):
+        except (KeyError, ValueError, TypeError, OSError) as error:
+            self._record('relay_skipped', reason='invalid_configuration', error_type=type(error).__name__)
             self._status('Entrada registrada; no se pudo preparar la apertura. Revisa Puerta / relé.', 'error')
             return False
 

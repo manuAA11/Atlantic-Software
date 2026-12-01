@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import tempfile
@@ -53,7 +54,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.q.MAX_EVENTS=15
         for n in range(30): self.q.add('RELAY','relay_error', errno=n)
         self.q.add('RELAY','relay_error', errno=29)
-        with self.q.connect() as db:
+        with closing(self.q.connect()) as db:
             self.assertEqual(db.execute('select count(*) from events').fetchone()[0],15)
         self.assertEqual(len(self.q.batch()),self.q.BATCH)
 
