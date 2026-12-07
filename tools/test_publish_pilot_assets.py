@@ -55,5 +55,14 @@ class PilotAssets(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'SHA256'):self.publish(source,output,version)
             self.assertFalse(output.exists())
 
+    def test_targeted_pilot_stages_only_selected_profile_after_full_validation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source,version=self.packages(folder);output=Path(folder)/'publication'
+            result=stage(source,output,version=version,source_commit='a'*40,run_id='123456789',tag='synthetic-targeted',target_edition='GymSoft_ZTATTUZ_3.6.1_x64')
+            self.assertEqual(len(result['releases']),1)
+            self.assertEqual(result['releases'][0]['architecture'],'windows-x64')
+            self.assertEqual(result['releases'][0]['variant'],'ztattuz')
+            self.assertEqual(len(list(output.glob('*.exe'))),1)
+
 
 if __name__=='__main__':unittest.main()

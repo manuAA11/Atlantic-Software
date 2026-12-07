@@ -1,0 +1,48 @@
+// Isolated fixtures: historical reasons never follow later membership edits.
+import {fixture} from './membership_feature_fixture.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+const f=await fixture();
+const {db,gym,A,R,B,user,system,rpc,person,monthly,enter}=f;
+let checks=0;
+const eq=(a,b,message)=>{assert.deepEqual(a,b,message);checks++;};
+try {
+ await system();await db.exec(fs.readFileSync(path.join(f.root,'ACTUALIZAR_NOTAS_CLIENTES.sql'),'utf8'));
+ await user(A);const legacy=await monthly();const old=await enter(legacy.c);
+ await system();
+ const original=(await db.query("select pg_get_functiondef('private.daily_register_checkin(uuid,bigint,text,boolean)'::regprocedure) d")).rows[0].d;
+ const snapshotDef=(await db.query("select pg_get_functiondef('private.membership_snapshot_json(uuid,bigint)'::regprocedure) d")).rows[0].d;
+ const sql=fs.readFileSync(path.join(f.root,'ACTUALIZAR_MOTIVO_ACCESO.sql'),'utf8');await db.exec(sql);await db.exec(sql);
+ eq((await db.query('select access_reason from public.checkins where id=$1',[old.checkin_id])).rows[0].access_reason,null,'No historical backfill');
+ const patched=(await db.query("select pg_get_functiondef('private.daily_register_checkin(uuid,bigint,text,boolean)'::regprocedure) d")).rows[0].d;
+ eq(patched.replace('return private.save_checkin_reason(p_gym_id,ch.id,private.staff_access_context(','return private.staff_access_context(').replace("'local_date',ch.local_date)));","'local_date',ch.local_date));"),original,'Decision body unchanged');
+ eq((await db.query("select pg_get_functiondef('private.membership_snapshot_json(uuid,bigint)'::regprocedure) d")).rows[0].d,snapshotDef);
+ await user(A);
+ const active=await monthly();const admitted=await enter(active.c);eq(admitted.access_reason,'Membresía vigente.');
+ const noPlan=await person();eq((await enter(noPlan)).access_reason,'El cliente no tiene una membresía registrada.');
+ const expired=await monthly({end:'2026-10-19'});const denied=await enter(expired.c);eq(denied.result,'DENEGADA');eq(denied.access_reason,'La membresía venció el 19/10/2026.');
+ const manual=await enter(expired.c,true);eq(manual.access_reason,'Autorización excepcional');
+ const future=await monthly({start:'2026-10-22'});eq((await enter(future.c)).access_reason,'La membresía inicia el 22/10/2026.');
+ const inactive=await monthly();await db.query('update public.clients set active=false where id=$1',[inactive.c]);eq((await enter(inactive.c)).access_reason,'El cliente está inactivo.');
+ const ticket=await monthly({ticket:1});const first=await enter(ticket.c);eq([first.result,first.ticket_consumed,first.entries_remaining],['PERMITIDA',true,0]);eq(first.access_reason,'Tiquetera · 1 entrada descontada');
+ const again=await enter(ticket.c);eq([again.result,again.ticket_consumed,again.already_consumed_today],['PERMITIDA',false,true]);eq(again.access_reason,'Reentrada · sin descuento');
+ const frozen=await monthly();await rpc('membership_freeze',{p_gym_id:gym,p_membership_id:frozen.m,p_request_id:'90000000-0000-4000-8000-000000000081'});
+ const blocked=await enter(frozen.c,true);eq(blocked.result,'DENEGADA');eq(blocked.access_reason,blocked.denial_message);
+ const internal=await rpc('save_membership_plan',{p_gym_id:gym,p_reason:'Prueba aislada',p_data:{name:'Entrenador de prueba',plan_type:'INTERNAL',duration_days:null,duration_months:null,price:0,entry_limit:null,unlimited_access:true,has_expiration:false,include_in_financial_stats:false}});
+ const staff=await person();const [assignment]=await f.tableRpc('assign_internal_membership',{p_gym_id:gym,p_client_id:staff,p_plan_id:internal.id,p_request_id:randomUUID()});
+ eq((await enter(staff)).access_reason,'Autorización interna vigente.');
+ await rpc('set_internal_membership_active',{p_gym_id:gym,p_membership_id:assignment.membership_id,p_active:false,p_reason:'Prueba aislada'});
+ eq((await enter(staff)).result,'DENEGADA');eq((await enter(staff)).access_reason,'La autorización interna está desactivada.');
+ await f.clock('2026-10-21T14:00:00Z');eq((await enter(ticket.c)).access_reason,'La tiquetera no tiene entradas disponibles.');
+ await system();await db.query("update public.memberships set end_date='2026-12-31' where id=$1",[expired.m]);
+ eq((await db.query('select access_reason from public.checkins where id=$1',[denied.checkin_id])).rows[0].access_reason,denied.access_reason,'Renewal never rewrites history');
+ await user(R);const history=await rpc('reception_list_checkins',{p_gym_id:gym});const row=history.find(x=>x.id===first.checkin_id);
+ eq(row.access_reason,first.access_reason);eq(row.ticket_consumed,true);eq(history.find(x=>x.id===old.checkin_id).access_reason,null);
+ await assert.rejects(()=>db.query("select private.save_checkin_reason($1,$2,'{}')",[gym,first.checkin_id]),/permission|permiso/i);checks++;
+ await user(B);await assert.rejects(()=>rpc('reception_list_checkins',{p_gym_id:gym}),/permiso|autoriza/i);checks++;
+ await system();const before=(await db.query('select * from public.checkins order by id')).rows;await db.exec(sql);eq((await db.query('select * from public.checkins order by id')).rows,before,'Rerun preserves every event');
+ console.log(`ACCESS HISTORY ${checks} CHECKS PASS (${f.commercial?'Commercial':'ZTATTUZ'})`);
+} catch(error) {console.error('ACCESS HISTORY FAIL:',error.message,error.code||'',error.where||'');process.exitCode=1;
+} finally {await db.close();}

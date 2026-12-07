@@ -87,7 +87,7 @@ def ticket_access_note(result):
     if result.get('result') != 'PERMITIDA':
         return ''
     if result.get('already_consumed_today'):
-        return 'Ya registraste una entrada hoy. No se descontó otra entrada de tu tiquetera.'
+        return 'Reentrada del día: sin descuento de tiquetera.'
     if result.get('ticket_consumed'):
         return f"Se descontó una entrada. Disponibles: {result.get('entries_remaining', 0)}."
     return ''
@@ -100,3 +100,29 @@ def checkin_label(row):
     if row.get('ticket_consumed'):
         return 'Autorizada · 1 entrada'
     return row.get('result', '')
+
+def checkin_result_text(row):
+    """Presentation only: keep the authorization value unchanged."""
+    value = row.get('result', '')
+    return {'PERMITIDA': 'Permitida', 'DENEGADA': 'Denegada'}.get(value, value)
+
+def checkin_reason(row):
+    """Read event evidence only; never consult today's membership state."""
+    reason = row.get('access_reason')
+    if isinstance(reason, str) and reason.strip():
+        return reason.strip()
+    notes = row.get('notes')
+    notes = notes if isinstance(notes, str) else ''
+    if row.get('result') == 'DENEGADA':
+        if notes == 'CHECK_IN_DENIED_MEMBERSHIP_FROZEN' or notes.startswith('CHECK_IN_DENIED_MEMBERSHIP_FROZEN · '):
+            return 'Membresía congelada'
+        if notes == 'INTERNAL_MEMBERSHIP_INACTIVE':
+            return 'Autorización interna no vigente'
+    if row.get('result') == 'PERMITIDA':
+        if notes in ('Autorización manual', 'Autorización manual del administrador'):
+            return 'Autorización excepcional'
+        if row.get('already_consumed_today') is True:
+            return 'Reentrada · sin descuento'
+        if row.get('ticket_consumed') is True:
+            return 'Tiquetera · 1 entrada descontada'
+    return 'Motivo no registrado'

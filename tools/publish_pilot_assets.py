@@ -10,7 +10,7 @@ import zipfile
 from tools.windows_configuration_delivery import verify_delivery, MANIFEST, expected_installer
 
 
-def stage(source, output, *, version, source_commit, run_id, tag):
+def stage(source, output, *, version, source_commit, run_id, tag, target_edition=None):
     if (not re.fullmatch(r'\d+\.\d+\.\d+', version) or not re.fullmatch(r'[a-f0-9]{40}', source_commit)
         or not str(run_id).isdigit() or not re.fullmatch(r'[A-Za-z0-9_.-]+', tag)):
         raise ValueError('Identidad de publicación inválida.')
@@ -30,6 +30,10 @@ def stage(source, output, *, version, source_commit, run_id, tag):
     editions = {'GymSoft_Comercial_3.6.0', 'GymSoft_ZTATTUZ_3.6.1_x64', 'GymSoft_ZTATTUZ_3.6.1_x86'}
     if len(receipts) != 3 or {r[1]['edition'] for r in receipts} != editions:
         raise ValueError('Se requieren los tres perfiles compatibles validados.')
+    if target_edition is not None:
+        if target_edition not in editions:
+            raise ValueError('Perfil de destino inválido.')
+        receipts = [r for r in receipts if r[1]['edition'] == target_edition]
     output.mkdir(parents=True)
     releases = []
     for path, manifest, name, item, verified in receipts:
@@ -60,8 +64,9 @@ def stage(source, output, *, version, source_commit, run_id, tag):
 def main():
     parser=argparse.ArgumentParser()
     for name in ('source','output','version','commit','run-id','tag'):parser.add_argument('--'+name,required=True)
+    parser.add_argument('--target-edition',default=None)
     args=parser.parse_args()
-    result=stage(args.source,args.output,version=args.version,source_commit=args.commit,run_id=args.run_id,tag=args.tag)
+    result=stage(args.source,args.output,version=args.version,source_commit=args.commit,run_id=args.run_id,tag=args.tag,target_edition=args.target_edition or None)
     print(json.dumps(dict(status='PASS',final=False,version=result['version'],client_installers=len(result['releases']))))
 
 

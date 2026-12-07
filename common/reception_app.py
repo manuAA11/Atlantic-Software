@@ -1,6 +1,6 @@
 from __future__ import annotations
 from membership_features import expiry_label
-from gym_time import display_timestamp, timezone_for, ticket_access_note, checkin_label
+from gym_time import display_timestamp, timezone_for, ticket_access_note, checkin_label, checkin_result_text, checkin_reason
 
 
 from responsive_ui import AutoScrollbar
@@ -1105,7 +1105,7 @@ class ClientsPage(BasePage):
         self.clients: dict[int, dict[str, Any]] = {}
         self.search = tk.StringVar()
         self.page_header(
-            "Consulta clientes, actualiza sus datos y registra pagos.",
+            "Clientes y pagos.",
             [
                 ("Nuevo cliente", self.new_client, "Primary.TButton"),
                 ("Registrar pago", self.register_payment, "Accent.TButton"),
@@ -1576,7 +1576,7 @@ class ReceptionShopPage(BasePage):
         self._catalog_bounds = None
 
         self.page_header(
-            "Escanea el código de barras o elige un producto para registrar la venta."
+            "Escanea o selecciona un producto."
         )
 
         self.pos = StorePosPanel(self, administrator=False, external_catalog=True)
@@ -1935,10 +1935,10 @@ class AccessPage(BasePage):
         self.search_job: str | None = None
         self.status_name = tk.StringVar(value="Selecciona un cliente")
         self.status_detail = tk.StringVar(
-            value="Consulta por documento, nombre o identificador biométrico."
+            value="Busca por nombre, documento o código."
         )
         self.page_header(
-            "Busca clientes, valida su plan y registra cada ingreso al gimnasio.",
+            "Busca un cliente para registrar su entrada.",
         )
 
         self.access_tabs = ttk.Notebook(self)
@@ -1966,7 +1966,7 @@ class AccessPage(BasePage):
         ttk.Button(search_bar, text="Buscar", command=self.refresh_clients).grid(row=0, column=1, padx=(8, 0))
         ttk.Label(
             search_bar,
-            text="El identificador del lector se consulta automáticamente.",
+            text="El lector identifica al cliente automáticamente.",
             style="CardMuted.TLabel",
         ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
 
@@ -2017,7 +2017,7 @@ class AccessPage(BasePage):
         ttk.Label(history_card, text="Entradas recientes", style="Section.TLabel").pack(anchor="w", pady=(0, 10))
         self.history = CenteredTreeview(
             history_card,
-            columns=("time", "document", "name", "result", "method"),
+            columns=("time", "document", "name", "result", "reason", "method"),
             show="headings",
             height=5,
         )
@@ -2027,6 +2027,7 @@ class AccessPage(BasePage):
             ("document", "Documento", 120),
             ("name", "Cliente", 220),
             ("result", "Resultado", 110),
+            ("reason", "Motivo", 300),
             ("method", "Registro", 130),
         ):
             self.history.heading(key, text=label)
@@ -2250,7 +2251,8 @@ class AccessPage(BasePage):
                     display_timestamp(row.get("checkin_at", ""), timezone_for(self.db)),
                     row.get("document", ""),
                     row.get("client_name", ""),
-                    result,
+                    checkin_result_text(row),
+                    checkin_reason(row),
                     row.get("method", ""),
                 ),
                 tags=("ok" if result == "PERMITIDA" else "bad",),

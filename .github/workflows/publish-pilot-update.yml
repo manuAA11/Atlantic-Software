@@ -34,9 +34,11 @@ jobs:
               assert re.fullmatch(r'\d+\.\d+\.\d+',value['version'])
               assert re.fullmatch(r'[A-Za-z0-9_.-]+',value['tag'])
               assert "VERSION = '"+value['version']+"'" in Path('common/release_info.py').read_text()
+              assert value.get('target_edition') in (None,'GymSoft_ZTATTUZ_3.6.1_x64','GymSoft_ZTATTUZ_3.6.1_x86','GymSoft_Comercial_3.6.0')
           with open(os.environ['GITHUB_OUTPUT'],'a') as out:
               out.write('publish='+str(active).lower()+'\n')
               if active:out.write('version='+value['version']+'\ntag='+value['tag']+'\n')
+              if active:out.write('target_edition='+value.get('target_edition','')+'\n')
           PY
       - name: Require successful read-only Windows validation of this exact commit
         if: steps.candidate.outputs.publish == 'true'
@@ -72,6 +74,7 @@ jobs:
         run: >-
           python3 -m tools.publish_pilot_assets --source pilot-artifacts --output pilot-publication
           --version ${{ steps.candidate.outputs.version }} --tag ${{ steps.candidate.outputs.tag }} --commit ${{ github.sha }} --run-id ${{ steps.validation.outputs.run_id }}
+          --target-edition "${{ steps.candidate.outputs.target_edition }}"
       - name: Publish the optional prerelease
         if: steps.candidate.outputs.publish == 'true'
         env:

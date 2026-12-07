@@ -61,6 +61,19 @@ try{
  ok(second.releases.map(r=>r.version).sort(),['3.7.0','3.7.2']);
  ok(result.gym_id,gym);ok(second.gym_id,secondGym);
 
+ // Device-targeted pilots never appear on another computer in the same gym.
+ await db.exec('reset role');
+ const deviceScope=fs.readFileSync(new URL('../common/core_device_release_scope.sql',import.meta.url),'utf8');
+ await db.exec(deviceScope);await db.exec(deviceScope);
+ await actor(owner);
+ await call('publish_release',{...release,gym_id:gym,version:'3.7.5',signature_metadata:{target_device_ids:['a'.repeat(64)]}});
+ await call('publish_release',{...release,gym_id:gym,version:'3.7.6',signature_metadata:{target_device_ids:[]}});
+ await call('publish_release',{...release,gym_id:gym,version:'3.7.7',signature_metadata:{target_device_ids:null}});
+ await actor(owner,'service_role');
+ result=await snapshot(source);ok(result.releases.map(r=>r.version).sort(),['3.7.0','3.7.1','3.7.5']);
+ const otherDevice=(await db.query('select public.core_client_snapshot($1,$2,$3,$4,$5) result',[source,gym,owner,'b'.repeat(64),metadata])).rows[0].result;
+ ok(otherDevice.releases.map(r=>r.version).sort(),['3.7.0','3.7.1']);
+
  await db.exec('reset role');ok((await db.query('select metadata from private.core_devices order by device_id limit 1')).rows[0].metadata,{fingerprint_configured:true});
  console.log(`CORE SQL ${checks} CHECKS PASS: owner scope, preserved IDs, payments, renewal19, no fake initial payments, notifications, architecture, telemetry, idempotency and explicit suspension.`);
 }catch(error){console.error('CORE SQL FAIL:',error.message,error.code||'',error.where||'');process.exitCode=1;}finally{await db.close();}

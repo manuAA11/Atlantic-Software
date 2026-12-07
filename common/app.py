@@ -1,5 +1,5 @@
 from __future__ import annotations
-from gym_time import display_timestamp, timezone_for, ticket_access_note, checkin_label, business_today
+from gym_time import display_timestamp, timezone_for, ticket_access_note, checkin_label, business_today, checkin_result_text, checkin_reason
 
 
 import ctypes
@@ -1763,7 +1763,7 @@ class DashboardPage(BasePage):
         super().__init__(parent, app)
         self.configure(padding=(16, 24))
         self.page_header(
-            "Vista general y acciones principales del gimnasio.",
+            "Resumen del gimnasio.",
             [
                 ("↻  Actualizar", self.refresh, "Primary.TButton"),
             ],
@@ -2600,7 +2600,7 @@ class StatisticsPage(BasePage):
         super().__init__(parent, app)
         self.chart_data: list[dict[str, Any]] = []
         self.page_header(
-            "Analiza la asistencia y el comportamiento de los clientes."
+            "Asistencia y actividad de los clientes."
         )
 
         toolbar = ttk.Frame(
@@ -3339,8 +3339,7 @@ class LegacyMarketingPage(BasePage):
 
         self.page_header(
             (
-                "Automatiza mensajes útiles por WhatsApp y supervisa "
-                "cada envío desde un solo lugar."
+                "Mensajes de WhatsApp y seguimiento de envíos."
             ),
             [
                 ("Guardar configuración", self.save_settings, "Primary.TButton"),
@@ -4049,7 +4048,7 @@ class FinancePage(BasePage):
         self.payment_movements: dict[str, dict[str, Any]] = {}
 
         self.page_header(
-            "Controla ingresos, gastos, utilidad real y acciones realizadas por cada cuenta."
+            "Ingresos, gastos y movimientos."
         )
 
         filters = ttk.Frame(
@@ -4844,7 +4843,7 @@ class ClientsPage(BasePage):
     def __init__(self, parent: tk.Misc, app: "GymSoftApp"):
         super().__init__(parent, app)
         self.page_header(
-            "Administra datos personales, planes, pagos y vencimientos.",
+            "Clientes, planes y pagos.",
             [
                 ("🎂  Avisos y cumpleaños", self.show_notifications, "TButton"),
                 ("＋  Nuevo cliente", self.new_client, "Primary.TButton"),
@@ -5258,7 +5257,7 @@ class StaffPage(BasePage):
         self.workers: dict[int, dict[str, Any]] = {}
 
         self.page_header(
-            "Administra trabajadores, jornadas y pago estimado por horas.",
+            "Personal, jornadas y pago estimado.",
             [("＋  Nuevo entrenador", self.new_trainer, "Primary.TButton")],
         )
 
@@ -5576,7 +5575,7 @@ class ShopPage(BasePage):
         self.stock_units = tk.StringVar(value="0")
         self.low_stock_count = tk.StringVar(value="0")
         self.page_header(
-            "Administra productos, precios, inventario y ventas registradas.",
+            "Productos, inventario y ventas.",
             [("＋  Nuevo producto", self.new_product, "Primary.TButton")],
         )
 
@@ -5901,7 +5900,7 @@ class CheckinPage(BasePage):
         self.provider = ManualAccessProvider()
         self.last_denied_client: int | None = None
         self.page_header(
-            "Busca al cliente, valida su plan activo y registra el ingreso."
+            "Busca un cliente para registrar su entrada."
         )
         self.access_tabs = ttk.Notebook(self)
         self.access_tabs.pack(fill='both', expand=True)
@@ -5921,14 +5920,13 @@ class CheckinPage(BasePage):
         picker.grid(row=0, column=0, sticky="nsew", padx=(0, 9))
         ttk.Label(
             picker,
-            text="1. Busca y selecciona un cliente",
+            text="Selecciona un cliente",
             style="Section.TLabel", width=1, anchor="w",
         ).pack(fill="x")
         ttk.Label(
             picker,
             text=(
-                "Escribe para buscar. Un lector compatible identifica la "
-                "huella desde cualquier sección. También puedes escribir su código aquí."
+                "Busca por nombre, documento o código."
             ),
             style="CardMuted.TLabel",
             wraplength=360, width=1, anchor="w", justify="left",
@@ -5958,7 +5956,7 @@ class CheckinPage(BasePage):
         result.grid(row=0, column=1, sticky="nsew", padx=(9, 0))
         ttk.Label(
             result,
-            text="2. Resultado del ingreso",
+            text="Resultado de la entrada",
             style="Section.TLabel", width=1, anchor="w",
         ).pack(fill="x")
         self.badge = tk.Label(
@@ -5995,7 +5993,7 @@ class CheckinPage(BasePage):
         ttk.Label(recent, text="Entradas recientes", style="Section.TLabel").pack(anchor="w", pady=(0, 8))
         self.history = CenteredTreeview(
             recent,
-            columns=("time", "client", "document", "method", "result"),
+            columns=("time", "client", "document", "method", "result", "reason"),
             show="headings",
             height=7,
         )
@@ -6005,6 +6003,7 @@ class CheckinPage(BasePage):
             ("document", "Documento", 135),
             ("method", "Registro", 130),
             ("result", "Resultado", 110),
+            ("reason", "Motivo", 300),
         ]:
             self.history.heading(key, text=label)
             self.history.column(key, width=width)
@@ -6038,7 +6037,7 @@ class CheckinPage(BasePage):
                 "",
                 "end",
                 iid=str(item["id"]),
-                values=(item["checkin_at"][:16], item["client_name"], item["document"], item["method"], checkin_label(item)),
+                values=(item["checkin_at"][:16], item["client_name"], item["document"], item["method"], checkin_result_text(item), checkin_reason(item)),
                 tags=(tag,),
             )
 
@@ -6179,7 +6178,7 @@ class LegacyRoutinesPage(BasePage):
 
     def __init__(self, parent: tk.Misc, app: "GymSoftApp"):
         super().__init__(parent, app)
-        self.page_header("Asigna entrenadores y construye planes de entrenamiento por cliente.")
+        self.page_header("Entrenadores y rutinas de los clientes.")
         notebook = ttk.Notebook(self)
         self.notebook = notebook
         notebook.pack(fill="both", expand=True)
@@ -6338,7 +6337,7 @@ class LegacyClassesPage(BasePage):
     def __init__(self, parent: tk.Misc, app: "GymSoftApp"):
         super().__init__(parent, app)
         self.page_header(
-            "Programa clases, controla los cupos y registra reservas.",
+            "Clases, cupos y reservas.",
             [("Programar clase", self.new_class, "Primary.TButton")],
         )
         classes_card = ttk.Frame(self, padding=14, style="Card.TFrame")
@@ -6554,7 +6553,7 @@ class SettingsPage(BasePage):
         )
 
         self.page_header(
-            "Administra planes, importaciones, respaldos y servicios del gimnasio."
+            "Planes, respaldos y servicios."
         )
 
         notebook = ttk.Notebook(self)

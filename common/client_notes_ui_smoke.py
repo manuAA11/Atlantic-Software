@@ -55,6 +55,15 @@ def main():
                     page.db=Mock();page.db.register_checkin.return_value=result
                     page.refresh_clients=Mock();page.refresh_history=Mock()
                     page.register_client_entry(42,'PRUEBA',show_confirmation=False)
+                history_rows=[dict(id=81,checkin_at='2026-10-20 14:00:00',client_name='Ana Prueba',document='TEST',method='MANUAL',result='PERMITIDA',access_reason='Membresía vigente.'),
+                              dict(id=82,checkin_at='2026-10-20 14:01:00',client_name='Ana Prueba',document='TEST',method='MANUAL',result='DENEGADA')]
+                page._render_refresh_history(history_rows)
+                columns=tuple(page.history['columns'])
+                assert columns.index('reason')==columns.index('result')+1
+                rows=[page.history.item(item,'values') for item in page.history.get_children()]
+                assert rows[0][columns.index('result')]=='Permitida'
+                assert rows[0][columns.index('reason')]=='Membresía vigente.'
+                assert rows[1][columns.index('reason')]=='Motivo no registrado';checks+=4
                 for width in (960,1366):
                     resize_test_window(root,f'{width}x900');pump(root)
                     panel=page.result_notes

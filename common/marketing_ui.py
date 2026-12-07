@@ -233,7 +233,7 @@ def marketing_page_class(BasePage, LegacyPage):
         def __init__(self,parent,app):
             super().__init__(parent,app)
             self.data={};self.busy=False;self.offsets={'messages':0,'payments':0};self.section='Resumen'
-            self.page_header('Conecta tu gimnasio con sus clientes y automatiza renovaciones y seguimiento.', [('Activar automatizaciones',self.setup,'Primary.TButton'),('Actualizar',self.refresh,'TButton')])
+            self.page_header('WhatsApp, renovaciones y seguimiento.', [('Activar automatizaciones',self.setup,'Primary.TButton'),('Actualizar',self.refresh,'TButton')])
             self.feedback=tk.StringVar(self)
             ttk.Label(self,textvariable=self.feedback,wraplength=720).pack(fill='x',pady=(0,8))
             self.shell=ttk.Frame(self);self.shell.pack(fill='both',expand=True)

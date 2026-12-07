@@ -1,8 +1,9 @@
 {
-  "version": "3.8.10",
-  "tag": "atlantic-gym-3.8.10-piloto",
+  "version": "3.8.11",
+  "tag": "atlantic-gym-3.8.11-piloto",
   "publish": true,
   "final": false,
-  "notes": "Diagnóstico remoto privado de huella, autorización y relé, con cola persistente, reintento y protección de datos. Recupera la siguiente persona cuando el controlador conserva el indicador de dedo presente. Conserva deduplicación y autorización en servidor. Actualización opcional; comprobación física pendiente.",
-  "publication_attempt": 4
+  "target_edition": "GymSoft_ZTATTUZ_3.6.1_x64",
+  "notes": "Textos más breves y motivo histórico de acceso. Piloto dirigido por Core a un único equipo autorizado. Conserva autorización, consumo, huella y relé.",
+  "publication_attempt": 1
 }
