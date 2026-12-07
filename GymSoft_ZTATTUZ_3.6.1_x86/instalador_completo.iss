@@ -11,7 +11,7 @@
 #endif
 #define RuntimeBits 32
 #ifndef AppVersion
-#define AppVersion "3.8.10"
+#define AppVersion "3.8.11"
 #endif
 [Setup]
 AppId=ZTATTUZActualizadorCompleto
