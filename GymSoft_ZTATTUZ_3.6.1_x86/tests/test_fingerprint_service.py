@@ -122,4 +122,138 @@ class Tests(unittest.TestCase):
         store=CloudTemplateStore(None)
         with self.assertRaises(ValueError):store.save({1:T,2:T})
 
+
+class CountedCloudStore(Store):
+    def __init__(self, values):
+        super().__init__(values)
+        self.loads = 0
+        self.fail_next = False
+    def load(self):
+        self.loads += 1
+        if self.fail_next:
+            self.fail_next = False
+            raise ConnectionError('simulated read failure')
+        return super().load()
+
+
+class CountedReader(Reader):
+    def __init__(self):
+        super().__init__()
+        self.reads = 0
+    def read(self):
+        self.reads += 1
+        return super().read()
+    def match(self, sample, templates):
+        return [i for i, value in enumerate(templates) if sample == value]
+
+
+class CloudReadCadenceTests(unittest.TestCase):
+    """Controlled monotonic clock; only template reads and SDK captures are faked."""
+    def start(self, values):
+        self.now = 100
+        clock = patch('fingerprint_service.time', SimpleNamespace(monotonic=lambda: self.now))
+        clock.start(); self.addCleanup(clock.stop)
+        lease = patch('fingerprint_service.ReaderLease',
+                      return_value=SimpleNamespace(acquire=lambda: True, close=lambda: None))
+        lease.start(); self.addCleanup(lease.stop)
+        self.store = CountedCloudStore(values); self.reader = CountedReader(); self.calls = []
+        def register(*args):
+            self.calls.append(args)
+            return {'result': 'PERMITIDA'}
+        self.service = FingerprintService(self.store, register, lambda: self.reader)
+        self.service.start()
+        self.addCleanup(lambda: (self.service.close(), self.service.thread.join(2)))
+        until(lambda: self.service.reader is self.reader and self.reader.reads >= 1)
+        self.assertEqual(self.store.loads, 1)
+
+    def advance(self, when):
+        self.now = when
+        reads = self.reader.reads
+        # Two new read calls prove a worker loop crossed the new timestamp
+        # and was not merely still blocked in the prior native capture.
+        until(lambda: self.reader.reads >= reads + 2)
+
+    def test_fresh_scan_read_replaces_redundant_idle_read(self):
+        self.start({1: T})
+        self.now = 114
+        self.reader.samples.put(T)
+        until(lambda: len(self.calls) == 1)
+        self.assertEqual(self.store.loads, 2)
+        self.advance(116)
+        self.assertEqual(self.store.loads, 2)
+        self.advance(128)
+        self.assertEqual(self.store.loads, 2)
+        self.advance(129)
+        self.assertEqual(self.store.loads, 3)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.store.saved, 0)
+
+    def test_each_new_finger_uses_fresh_load_even_with_recent_maintenance(self):
+        other = T + b'2'
+        self.start({1: T, 2: other})
+        self.now = 105
+        self.reader.samples.put(T)
+        until(lambda: len(self.calls) == 1)
+        self.now = 106
+        self.reader.samples.put(other)
+        until(lambda: len(self.calls) == 2)
+        self.assertEqual([call[0] for call in self.calls], [1, 2])
+        self.assertEqual(self.store.loads, 3)
+
+    def test_recent_success_never_bypasses_remote_revocation(self):
+        other = T + b'2'
+        self.start({1: T, 2: other})
+        self.now = 105
+        self.reader.samples.put(T)
+        until(lambda: len(self.calls) == 1)
+        self.store.values.pop(2)
+        self.now = 106
+        self.reader.samples.put(other)
+        until(lambda: 'no reconocida' in self.service._status)
+        self.assertEqual([call[0] for call in self.calls], [1])
+        self.assertEqual(self.store.loads, 3)
+        self.assertEqual(self.store.saved, 0)
+
+    def test_failed_capture_sync_never_authorizes_or_defers_due_maintenance(self):
+        self.start({1: T})
+        self.now = 114
+        self.store.fail_next = True
+        self.reader.samples.put(T)
+        until(lambda: self.store.loads == 2 and 'simulated read failure' in self.service._status)
+        self.assertFalse(self.calls)
+        self.assertEqual(self.store.saved, 0)
+        self.advance(116)
+        self.assertEqual(self.store.loads, 3)
+        self.assertFalse(self.calls)  # A failed scan is not replayed later.
+
+    def test_failed_idle_sync_pauses_capture_until_explicit_recovery(self):
+        self.start({1: T})
+        self.store.fail_next = True
+        self.now = 116
+        until(lambda: self.store.loads == 2 and not self.service.synced)
+        reads = self.reader.reads
+        self.now = 120
+        time.sleep(.25)
+        self.assertEqual(self.store.loads, 2)
+        self.assertEqual(self.reader.reads, reads)
+        self.service.send('retry')
+        until(lambda: self.store.loads == 3 and self.service.synced)
+        self.assertFalse(self.calls)
+        self.reader.samples.put(T)
+        until(lambda: len(self.calls) == 1)
+        self.assertEqual(self.store.loads, 4)
+
+    def test_explicit_retry_refreshes_even_before_periodic_deadline(self):
+        self.start({1: T})
+        self.now = 101
+        self.service.send('retry')
+        until(lambda: self.store.loads == 2)
+        self.advance(115)
+        self.assertEqual(self.store.loads, 2)
+        self.advance(116)
+        self.assertEqual(self.store.loads, 3)
+        self.assertFalse(self.calls)
+        self.assertEqual(self.store.saved, 0)
+
+
 if __name__=='__main__':unittest.main()

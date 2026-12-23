@@ -485,6 +485,27 @@ class PendingCheckoutJournalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.journal.save(CheckoutAttempt(self.attempt.payload))
 
+    def test_uninitialized_lock_is_not_written_before_kernel_acquisition(self):
+        import os
+        lock_path = self.journal.folder / (self.journal.scope + ".lock")
+        self.assertFalse(lock_path.exists())
+        # The losing process must not initialize byte zero before it acquires
+        # a lock. Simulate an OS refusing acquisition on an empty file.
+        if os.name == 'nt':
+            import msvcrt
+            lock = patch.object(msvcrt, 'locking', side_effect=OSError('busy'))
+        else:
+            import fcntl
+            lock = patch.object(fcntl, 'flock', side_effect=OSError('busy'))
+        with lock:
+            with self.assertRaisesRegex(RuntimeError, 'Otra ventana'):
+                self.journal.save(self.attempt)
+        self.assertEqual(lock_path.stat().st_size, 0)
+        self.assertIsNone(self.journal.load())
+        self.journal.save(self.attempt)
+        self.assertEqual(lock_path.stat().st_size, 1)
+        self.assertEqual(self.journal.load().retry(), self.attempt.retry())
+
     def test_two_processes_cannot_overwrite_each_others_pending_checkout(self):
         children = [self.start_child(race_checkout_journal_save, self.temp.name,
                                     self.attempt.payload, str(uuid4())) for _ in range(2)]

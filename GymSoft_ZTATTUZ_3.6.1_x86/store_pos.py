@@ -177,10 +177,9 @@ class PendingCheckout:
         """Kernel locks are released on process exit, including an abrupt crash."""
         self.folder.mkdir(parents=True, exist_ok=True)
         with (self.folder / (self.scope + ".lock")).open("a+b") as lock:
-            lock.seek(0, os.SEEK_END)
-            if lock.tell() == 0:
-                lock.write(b"\0")
-                lock.flush()
+            # Acquire the kernel lock before initializing the sentinel. Windows
+            # byte-range locking permits regions beyond EOF; writing first can
+            # race a second process which has already locked byte zero.
             lock.seek(0)
             try:
                 if os.name == "nt":
@@ -192,6 +191,10 @@ class PendingCheckout:
             except OSError as error:
                 raise RuntimeError("Otra ventana está procesando el cobro pendiente. Espera su resultado.") from error
             try:
+                lock.seek(0, os.SEEK_END)
+                if lock.tell() == 0:
+                    lock.write(b"\0")
+                    lock.flush()
                 yield
             finally:
                 lock.seek(0)

@@ -1,7 +1,6 @@
 --- before/fingerprint_service.py
 +++ after/fingerprint_service.py
-@@ -3,8 +3,9 @@
- import threading
+@@ -4,11 +4,13 @@
  import time
  from digitalpersona_native import NativeReader, BadScan, ReaderBusy, ReaderError
  from fingerprint_diagnostics import record
@@ -10,18 +9,39 @@
  
  class FingerprintService:
      RELEASE_LIMIT = 3.0
-@@ -17,9 +18,9 @@
-         self.enabled.set(); self.lock = threading.Lock(); self.epoch = 0
+     ENROLLMENT_SECONDS = 150
++    SYNC_INTERVAL = 15
+ 
+     def __init__(self, store, register, factory=NativeReader):
+         self.store, self.register, self.factory = store, register, factory
+@@ -18,8 +20,8 @@
          self.last = {}; self._status = None; self.cancel_event = threading.Event()
          self.reader = None; self.target = None; self.phase = None; self.pending = None
          self.enrollment_open = False; self.samples = 0; self.deadline = 0
 -        self.release_at = None; self.templates = {}; self.synced = False
+-        self.baseline = None
 +        self.release_at = None; self.release_client = None; self.templates = {}; self.synced = False
-         self.baseline = None
++        self.baseline = None; self._sync_at = 0
          self.thread = threading.Thread(target=self.run, daemon=True, name='DigitalPersonaReader')
  
      def start(self): self.thread.start()
-@@ -146,8 +147,9 @@
+@@ -37,6 +39,9 @@
+             self._status = message; self.events.put(('status', message))
+     def sync(self):
+         self.templates = self.store.load(); self.synced = True
++        # A complete fresh load before identification also satisfies periodic
++        # maintenance. Do not block the next person on a redundant idle read.
++        self._sync_at = time.monotonic() + self.SYNC_INTERVAL
+         self.events.put(('templates', list(self.templates)))
+     def finish_sdk(self):
+         if self.enrollment_open:
+@@ -141,12 +146,13 @@
+                 self.end('verified', 'Huella reconocida correctamente. Está guardada en la nube. Esta prueba no registra asistencia.')
+ 
+     def run(self):
+-        retry = sync_at = 0; lease = None
++        retry = 0; lease = None
+         try:
              import sys
              if sys.platform == 'win32':
                  lease = ReaderLease()
@@ -30,9 +50,28 @@
                      self.status('El lector está activo en otra aplicación. Ciérrala para utilizarlo aquí.')
                      try:
                          kind, value = self.commands.get_nowait()
-                         if kind in ('enroll', 'verify'): self.end('failed', self._status)
-@@ -185,8 +187,10 @@
-                     if self.target is not None and time.monotonic() > self.deadline:
+@@ -157,16 +163,17 @@
+             while not self.stop_event.is_set():
+                 try:
+                     kind, value = self.commands.get_nowait()
+-                    if kind == 'retry': retry = sync_at = 0
++                    if kind == 'retry': retry = self._sync_at = 0
+                     else: self.command(kind, value)
+                 except queue.Empty: pass
+                 except Exception as error:
+                     record('command', error); self.end('failed', str(error))
+-                if self.target is None and time.monotonic() >= sync_at:
++                if self.target is None and time.monotonic() >= self._sync_at:
+                     try: self.sync()
+                     except Exception as error:
+                         self.synced = False; self.status(str(error)); record('cloud_sync', error)
+-                    sync_at = time.monotonic() + 15
++                        # Keep existing retry cadence on a failed idle sync.
++                        self._sync_at = time.monotonic() + self.SYNC_INTERVAL
+                 if not self.synced:
+                     self.stop_event.wait(.2); continue
+                 if self.reader is None:
+@@ -186,6 +193,8 @@
                          self.end('failed', 'No se completó la lectura a tiempo. No se guardó una nueva huella. Retira el dedo y vuelve a registrar siguiendo cada indicación.')
                      if not self.enabled.is_set() and self.target is None:
                          self.stop_event.wait(.15); continue
@@ -41,9 +80,7 @@
                      if self.release_at is not None:
                          # Some drivers retain finger_detected after the finger was
                          # removed. A stale flag must not block capture indefinitely.
-                         if self.reader.finger_present():
-@@ -196,15 +200,26 @@
-                                 # Keep a held finger from creating a new entry
+@@ -197,13 +206,24 @@
                                  # every cooldown period. Probe the sensor when
                                  # its status is stale, but discard repeat images
                                  # until it reports absence or capture times out.
@@ -72,9 +109,7 @@
                      self.release_at = time.monotonic()
                      if self.stop_event.is_set(): break
                      if self.target is not None:
-                         if not self.cancel_event.is_set(): self.process_sample(sample)
-@@ -217,9 +232,9 @@
-                         record('fingerprint_unrecognized')
+@@ -218,7 +238,7 @@
                          message = 'Huella no reconocida. Regístrala o vuelve a colocar el dedo.' if not hits else 'Lectura ambigua. Vuelve a colocar el dedo.'
                          if self._status != message: self.events.put(('unrecognized', message))
                          self.status(message); continue
@@ -83,9 +118,7 @@
                      if now - self.last.get(client, -100) < 10: continue
                      if epoch != self.epoch or not self.enabled.is_set(): continue
                      self.last[client] = now
-                     try:
-@@ -229,14 +244,16 @@
-                             record('duplicate_read_ignored'); continue
+@@ -230,12 +250,14 @@
                          if not isinstance(result, dict) or result.get('result') not in ('PERMITIDA', 'DENEGADA'):
                              raise ValueError('No se recibió un resultado de entrada válido.')
                          if result['result'] == 'DENEGADA': self.last.pop(client, None)
@@ -100,4 +133,3 @@
                      self.status(str(error)); self.stop_event.wait(.2)
                  except BadScan as error:
                      self.status(str(error)); record('capture_quality', error)
-                     # A failed capture is not an accepted sample: allow the user
