@@ -206,7 +206,7 @@ class PulseSession:
         self.error = None
         self.timer = None
 
-    def write(self, frame):
+    def write(self, frame, *, created=None):
         # OFF and ON must never be written concurrently: cancel_write() only
         # requests cancellation and does not mean the earlier write has ended.
         with self.io_lock:
@@ -216,7 +216,13 @@ class PulseSession:
                 if frame == UNLOCK_NC and self.controller._stop.is_set():
                     raise _error_stage(RuntimeError('El control de puerta se está cerrando; no se envió ON.'), 'unlock_write')
                 self.writing.set()
-            try: self.controller._write(self.connection, frame)
+            try:
+                # Acquiring io_lock can exhaust the original monotonic budget.
+                # Never apply the ON deadline to either rest frame.
+                if frame == UNLOCK_NC and created is not None and self.controller.clock() - created > 2:
+                    return False
+                self.controller._write(self.connection, frame)
+                return True
             except Exception as error:
                 phase = 'unlock' if frame == UNLOCK_NC else 'initial_rest'
                 raise _error_stage(error, phase + '_' + ('drain' if getattr(error, '_door_stage', '') == 'drain' else 'write'))
@@ -402,7 +408,7 @@ class DoorController:
         else:
             self._status('Puerta automática: desactivada.')
 
-    def _queue(self, kind, config, payload=None):
+    def _queue(self, kind, config, payload=None, *, created=None):
         with self._guard:
             if self._stop.is_set() or self.offline:
                 self._record('relay_skipped', reason='shutdown' if self._stop.is_set() else 'offline')
@@ -413,7 +419,8 @@ class DoorController:
                 return False
             self._pending = True
             self._cancel.clear()
-            self._commands.put_nowait((kind, config, payload, self.clock(), self._generation, diagnostics.attempt_id()))
+            if created is None: created = self.clock()
+            self._commands.put_nowait((kind, config, payload, created, self._generation, diagnostics.attempt_id()))
             self._record('relay_queued', port=config.port, reason=kind)
             return True
 
@@ -426,7 +433,7 @@ class DoorController:
         except (ValueError, TypeError, OSError):
             self._status('No se pudo leer la configuración del relé.', 'error'); return False
 
-    def submit(self, result, client_id, method, *, override=False):
+    def submit(self, result, client_id, method, *, override=False, request_started=None):
         # Se llama inmediatamente después del RPC, en el mismo hilo de I/O.
         # No aceptar resultados construidos por la vista, históricos o manuales.
         if (method not in (BIOMETRIC_METHOD, CODE_METHOD) or override or not isinstance(result, dict) or
@@ -447,7 +454,7 @@ class DoorController:
                 self._record('relay_skipped', reason='fault')
                 self._status('Entrada registrada; revisa el relé y pulsa Restablecer. No se envió apertura.', 'warning')
                 return False
-            return self._queue('access', config, (int(client_id), stamp.isoformat()))
+            return self._queue('access', config, (int(client_id), stamp.isoformat()), created=request_started)
         except (KeyError, ValueError, TypeError, OSError) as error:
             self._record('relay_skipped', reason='invalid_configuration', error_type=type(error).__name__)
             self._status('Entrada registrada; no se pudo preparar la apertura. Revisa Puerta / relé.', 'error')
@@ -511,6 +518,10 @@ class DoorController:
         except Exception as error:
             raise _error_stage(error, 'drain')
 
+    def _report_expired_on(self):
+        self._record('relay_skipped', reason='expired')
+        self._status('La orden caducó antes de enviar ON. Revisa la asistencia.', 'warning')
+
     def _execute(self, kind, config, payload, created, generation):
         if self._stop.is_set() or generation != self._generation or self.store.load() != config:
             return
@@ -539,11 +550,17 @@ class DoorController:
                 session.write(REST_NC)
                 self._record('relay_rest_start', port=config.port, command=REST_NC.hex(), state='Reposo (OFF enviado)')
                 if kind != 'secure':
-                    if (self._stop.is_set() or self._cancel.is_set() or
-                            self.clock() - created > 2 or self.store.load() != config):
+                    if self._stop.is_set() or self._cancel.is_set():
+                        return
+                    if self.clock() - created > 2:
+                        self._report_expired_on()
+                        return
+                    if self.store.load() != config:
                         return
                     session.arm()
-                    session.write(UNLOCK_NC)
+                    if not session.write(UNLOCK_NC, created=created):
+                        self._report_expired_on()
+                        return
                     if session.finished: return
                     if kind in ('manual', 'test'):
                         try:
@@ -753,5 +770,5 @@ class DoorDatabase:
                 self.door._status('Entrada confirmada, pero la respuesta tardó demasiado. No se liberó la puerta; '
                                   'revisa el historial sin repetir la asistencia.', 'warning')
             else:
-                self.door.submit(result, client_id, method)
+                self.door.submit(result, client_id, method, request_started=request_started)
         return result

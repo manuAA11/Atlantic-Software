@@ -10,9 +10,41 @@
  RELAY_ON = bytes.fromhex('A0 01 01 A2')
  RELAY_OFF = bytes.fromhex('A0 01 00 A1')
  BIOMETRIC_METHOD = 'HUELLA BIOMÉTRICA'
-@@ -403,15 +404,18 @@
+@@ -204,9 +205,9 @@
+         self.finished = False
+         self.error = None
+         self.timer = None
  
-     def _queue(self, kind, config, payload=None):
+-    def write(self, frame):
++    def write(self, frame, *, created=None):
+         # OFF and ON must never be written concurrently: cancel_write() only
+         # requests cancellation and does not mean the earlier write has ended.
+         with self.io_lock:
+             with self.lock:
+@@ -214,9 +215,15 @@
+                     raise TimeoutError('El ciclo del relé ya terminó.')
+                 if frame == UNLOCK_NC and self.controller._stop.is_set():
+                     raise _error_stage(RuntimeError('El control de puerta se está cerrando; no se envió ON.'), 'unlock_write')
+                 self.writing.set()
+-            try: self.controller._write(self.connection, frame)
++            try:
++                # Acquiring io_lock can exhaust the original monotonic budget.
++                # Never apply the ON deadline to either rest frame.
++                if frame == UNLOCK_NC and created is not None and self.controller.clock() - created > 2:
++                    return False
++                self.controller._write(self.connection, frame)
++                return True
+             except Exception as error:
+                 phase = 'unlock' if frame == UNLOCK_NC else 'initial_rest'
+                 raise _error_stage(error, phase + '_' + ('drain' if getattr(error, '_door_stage', '') == 'drain' else 'write'))
+             finally: self.writing.clear()
+@@ -400,18 +407,22 @@
+             self.secure()
+         else:
+             self._status('Puerta automática: desactivada.')
+ 
+-    def _queue(self, kind, config, payload=None):
++    def _queue(self, kind, config, payload=None, *, created=None):
          with self._guard:
              if self._stop.is_set() or self.offline:
 +                self._record('relay_skipped', reason='shutdown' if self._stop.is_set() else 'offline')
@@ -24,13 +56,20 @@
              self._pending = True
              self._cancel.clear()
 -            self._commands.put_nowait((kind, config, payload, self.clock(), self._generation))
-+            self._commands.put_nowait((kind, config, payload, self.clock(), self._generation, diagnostics.attempt_id()))
++            if created is None: created = self.clock()
++            self._commands.put_nowait((kind, config, payload, created, self._generation, diagnostics.attempt_id()))
 +            self._record('relay_queued', port=config.port, reason=kind)
              return True
  
      def secure(self):
          """Solo envía OFF. Restablecer nunca abre la puerta."""
-@@ -426,22 +430,27 @@
+@@ -421,27 +432,32 @@
+             return self._queue('secure', config)
+         except (ValueError, TypeError, OSError):
+             self._status('No se pudo leer la configuración del relé.', 'error'); return False
+ 
+-    def submit(self, result, client_id, method, *, override=False):
++    def submit(self, result, client_id, method, *, override=False, request_started=None):
          # Se llama inmediatamente después del RPC, en el mismo hilo de I/O.
          # No aceptar resultados construidos por la vista, históricos o manuales.
          if (method not in (BIOMETRIC_METHOD, CODE_METHOD) or override or not isinstance(result, dict) or
@@ -52,15 +91,24 @@
 +                self._record('relay_skipped', reason='fault')
                  self._status('Entrada registrada; revisa el relé y pulsa Restablecer. No se envió apertura.', 'warning')
                  return False
-             return self._queue('access', config, (int(client_id), stamp.isoformat()))
+-            return self._queue('access', config, (int(client_id), stamp.isoformat()))
 -        except (KeyError, ValueError, TypeError, OSError):
++            return self._queue('access', config, (int(client_id), stamp.isoformat()), created=request_started)
 +        except (KeyError, ValueError, TypeError, OSError) as error:
 +            self._record('relay_skipped', reason='invalid_configuration', error_type=type(error).__name__)
              self._status('Entrada registrada; no se pudo preparar la apertura. Revisa Puerta / relé.', 'error')
              return False
  
      def test_pulse(self):
-@@ -505,14 +514,17 @@
+@@ -501,18 +517,25 @@
+                 time.sleep(0.005)
+         except Exception as error:
+             raise _error_stage(error, 'drain')
+ 
++    def _report_expired_on(self):
++        self._record('relay_skipped', reason='expired')
++        self._status('La orden caducó antes de enviar ON. Revisa la asistencia.', 'warning')
++
      def _execute(self, kind, config, payload, created, generation):
          if self._stop.is_set() or generation != self._generation or self.store.load() != config:
              return
@@ -78,7 +126,30 @@
              try: connection = self.transport(config)
              except Exception as error:
                  if getattr(error, '_door_stage', '') not in _ERROR_STAGES:
-@@ -559,8 +571,10 @@
+@@ -526,13 +549,19 @@
+                 # accesos, para poder usar Administración o Recepción.
+                 session.write(REST_NC)
+                 self._record('relay_rest_start', port=config.port, command=REST_NC.hex(), state='Reposo (OFF enviado)')
+                 if kind != 'secure':
+-                    if (self._stop.is_set() or self._cancel.is_set() or
+-                            self.clock() - created > 2 or self.store.load() != config):
++                    if self._stop.is_set() or self._cancel.is_set():
++                        return
++                    if self.clock() - created > 2:
++                        self._report_expired_on()
++                        return
++                    if self.store.load() != config:
+                         return
+                     session.arm()
+-                    session.write(UNLOCK_NC)
++                    if not session.write(UNLOCK_NC, created=created):
++                        self._report_expired_on()
++                        return
+                     if session.finished: return
+                     if kind in ('manual', 'test'):
+                         try:
+                             with (self.store.folder / 'puerta.log').open('a', encoding='utf-8') as file:
+@@ -559,8 +588,10 @@
              value['state'] = 'Desconocido; comprobar puerta' if self._fault else 'Control automático desactivado'
          return dict(value, port=config.port or 'Sin configurar', seconds=config.seconds, enabled=config.enabled)
  
@@ -89,7 +160,7 @@
          allowed = {'port', 'reason', 'command', 'state', 'member_id', 'decision', 'error', 'stage',
                     'error_type', 'errno', 'winerror'}
          fields = {key: value for key, value in fields.items() if key in allowed and value is not None}
-@@ -607,10 +621,12 @@
+@@ -607,10 +638,12 @@
                          self._status('No se pudo comprobar el puerto del relé.', 'error')
                      check_at = self.clock() + 2
                  continue
@@ -103,3 +174,11 @@
              except Exception as error:
                  # No registrar documentos, nombres ni plantillas biométricas.
                  self._fault = True
+@@ -736,6 +769,6 @@
+                 self.door._record('access_response_expired', member_id=int(client_id), stage='backend', error='STALE_AUTHORIZATION')
+                 self.door._status('Entrada confirmada, pero la respuesta tardó demasiado. No se liberó la puerta; '
+                                   'revisa el historial sin repetir la asistencia.', 'warning')
+             else:
+-                self.door.submit(result, client_id, method)
++                self.door.submit(result, client_id, method, request_started=request_started)
+         return result

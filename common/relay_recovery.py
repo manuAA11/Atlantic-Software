@@ -41,6 +41,7 @@ class RecoveringDoorController(DoorController):
         self._last_connection = None
         self._recovering_off = False
         self._opening_context = None
+        self._startup_rest = True
         self._preopen_recovery = None
         super().__init__(*args, transport=self._open_tracked, **kwargs)
 
@@ -53,6 +54,11 @@ class RecoveringDoorController(DoorController):
         try:
             native = self._native_transport(config)
         except Exception as error:
+            # Startup never has an access to retry. A failed CreateFile on
+            # the initial OFF may schedule only the existing one-shot idle OFF.
+            if self._startup_rest and self._safe_preopen_error(error, config):
+                self._preopen_recovery = (config, self._generation, self.clock() + 2)
+                raise
             context = self._opening_context
             if self._recovering_off or not context or not self._safe_preopen_error(error, config):
                 raise
@@ -96,7 +102,7 @@ class RecoveringDoorController(DoorController):
         return (getattr(error, '_door_stage', '') == 'serial_open' and
                 details['winerror'] == 31 and
                 details['error_type'] == 'SerialException' and
-                str(error).startswith('could not open port ') and
+                str(error).startswith(f'could not open port {config.port!r}: ') and
                 self._session is None and (previous is None or previous.close_succeeded))
 
     def _check_connection(self):
@@ -132,7 +138,7 @@ class RecoveringDoorController(DoorController):
                 self._record('relay_preopen_recovery_failed', port=config.port, reason='secure_cycle_incomplete')
                 return
             self._record('relay_preopen_recovery_succeeded', port=config.port, reason='off_only')
-            self._status('Comunicación recuperada. Presenta nuevamente tu huella si aún necesitas ingresar.')
+            self._status('Comunicación recuperada. OFF enviado. Comprueba la puerta y revisa la asistencia antes de otra lectura.')
         except Exception as error:
             self._fault = True
             self._record('relay_preopen_recovery_failed', port=config.port, **relay_failure(error, config.port))
@@ -188,6 +194,9 @@ class RecoveringDoorController(DoorController):
             return False
 
     def _execute(self, kind, config, payload, created, generation):
+        # The first command at startup is the controller's configured OFF.
+        # Explicit resets and recovery failures must not schedule another reset.
+        self._startup_rest = self._startup_rest and kind == 'secure' and generation == 0
         # Only a fresh, authorized automatic access may retry a pre-ON open.
         self._opening_context = (created, generation) if kind == 'access' else None
         if kind == 'secure':
@@ -200,4 +209,5 @@ class RecoveringDoorController(DoorController):
                 return None
             raise
         finally:
+            self._startup_rest = False
             self._opening_context = None

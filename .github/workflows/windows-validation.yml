@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main, pruebas]
+    branches: [main, pruebas, 'fix/ztattuz-3811-com5-x86']
     paths:
       - '.github/workflows/windows-validation.yml'
       - 'GymSoft_*/**'

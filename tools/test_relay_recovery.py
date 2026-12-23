@@ -339,6 +339,92 @@ class RelayRecoveryTests(unittest.TestCase):
 
 
 
+class StartupRestTests(unittest.TestCase):
+    setUp = RelayRecoveryTests.setUp
+    tearDown = RelayRecoveryTests.tearDown
+
+    def boot(self, *, failures=1, code=31, reported='COM5'):
+        self.config = replace(self.config, port='COM5')
+        self.store.save(self.config)
+        self.now = 100.
+        self.calls = 0
+        self.usb = Factory('healthy')
+        self.factories.append(self.usb)
+        self.identity = dict(port='COM5', vid=self.config.vid, pid=self.config.pid,
+                             serial_number=self.config.serial_number, location=self.config.location)
+        def transport(config):
+            self.calls += 1
+            if self.calls <= failures:
+                error = SerialException(f"could not open port {reported!r}: OSError(22, 'synthetic', None, {code})")
+                error._door_stage = 'serial_open'
+                raise error
+            return self.usb(config)
+        door = RecoveringDoorController(self.store, transport=transport,
+            ports_provider=lambda: [self.identity], clock=lambda: self.now)
+        self.controllers.append(door)
+        self.usb.controller = door
+        wait_for(lambda: not door.is_busy)
+        self.assertTrue(door._fault)
+        self.assertEqual(self.calls, 1)
+        return door
+
+    def test_startup_31_recovers_only_off_then_requires_new_authorization(self):
+        door = self.boot()
+        db = Mock()
+        def rpc(member, method):
+            return dict(id=member, result='PERMITIDA', checkin_at=datetime.now(timezone.utc).isoformat())
+        db.register_checkin.side_effect = rpc
+        proxy = DoorDatabase(db, door)
+        self.assertEqual(proxy.register_fingerprint_checkin(1, BIOMETRIC_METHOD)['result'], 'PERMITIDA')
+        self.assertEqual(self.calls, 1)
+        self.assertIsNotNone(door._preopen_recovery)
+        self.now += 3
+        wait_for(lambda: not door._fault and not door.is_busy)
+        db.register_checkin.assert_called_once_with(1, BIOMETRIC_METHOD)
+        self.assertEqual(self.calls, 2)
+        self.assertEqual(self.usb.connections[0].frames, [RELAY_OFF, RELAY_OFF])
+        self.assertFalse(self.usb.connections[0].opened)
+        proxy.register_fingerprint_checkin(2, BIOMETRIC_METHOD)
+        wait_for(lambda: not door.is_busy)
+        self.assertEqual(db.register_checkin.call_count, 2)
+        self.assertEqual(self.usb.connections[1].frames, [RELAY_OFF, RELAY_ON, RELAY_OFF])
+
+    def test_startup_31_persistent_stays_latched_after_one_reset(self):
+        door = self.boot(failures=99)
+        self.assertIsNotNone(door._preopen_recovery)
+        self.now += 3
+        wait_for(lambda: self.calls == 2 and not door.is_busy)
+        self.assertIsNone(door._preopen_recovery)
+        self.assertTrue(door._fault)
+        self.assertEqual(self.usb.connections, [])
+
+    def test_startup_31_changed_usb_never_opens_another_device(self):
+        door = self.boot()
+        self.identity['serial_number'] = 'different'
+        checked = threading.Event()
+        door.ports_provider = lambda: (checked.set(), [self.identity])[1]
+        self.now += 3
+        self.assertTrue(checked.wait(3))
+        door.close()
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(self.usb.connections, [])
+        self.assertTrue(door._fault)
+
+    def test_startup_5_does_not_schedule_reset(self):
+        self.assertIsNone(self.boot(code=5)._preopen_recovery)
+
+    def test_startup_error_for_other_com_does_not_schedule_reset(self):
+        self.assertIsNone(self.boot(reported='COM6')._preopen_recovery)
+
+    def test_shutdown_aborts_pending_startup_reset(self):
+        door = self.boot()
+        door.close()
+        self.now += 3
+        door._check_connection()
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(self.usb.connections, [])
+
+
 class PreopenFactory(Factory):
     def __init__(self, number_failures, error_code=31, stage='serial_open'):
         super().__init__('healthy')
@@ -389,6 +475,85 @@ class PreopenTests(unittest.TestCase):
     def on_count(self, f):
         return sum(c.frames.count(RELAY_ON) for c in f.connections)
 
+    def test_expiry_while_entering_serial_write_lock_suppresses_only_on(self):
+        from common.door_access import PulseSession
+        door, f = self.preopen(fail=0)
+        original_arm = PulseSession.arm
+        entered = threading.Event()
+
+        def arm(session):
+            lock = session.io_lock
+
+            class DelayedLock:
+                def __enter__(inner):
+                    lock.acquire()
+                    self.now += 2.1
+                    entered.set()
+
+                def __exit__(inner, *args):
+                    lock.release()
+
+                def __getattr__(inner, name):
+                    return getattr(lock, name)
+
+            session.io_lock = DelayedLock()
+            original_arm(session)
+
+        with patch.object(PulseSession, 'arm', arm):
+            self.pulse(door)
+        self.assertTrue(entered.is_set())
+        self.assertEqual(f.connections[-1].frames, [RELAY_OFF, RELAY_OFF])
+        self.assertFalse(f.connections[-1].opened)
+        self.assertFalse(door._fault)
+
+    def test_other_normal_decisions_do_not_cancel_or_extend_armed_access(self):
+        from common.door_access import PulseSession
+        door, f = self.preopen(fail=0)
+        original_arm = PulseSession.arm
+        armed, proceed = threading.Event(), threading.Event()
+        def arm(session):
+            armed.set()
+            if not proceed.wait(5):
+                raise TimeoutError('Test barrier')
+            original_arm(session)
+        def rpc(member, method):
+            return dict(id=member, result='DENEGADA' if member == 2 else 'PERMITIDA',
+                        checkin_at=datetime.now(timezone.utc).isoformat())
+        db = Mock()
+        db.register_checkin.side_effect = rpc
+        proxy = DoorDatabase(db, door)
+        with patch.object(PulseSession, 'arm', arm):
+            try:
+                proxy.register_fingerprint_checkin(1, BIOMETRIC_METHOD)
+                self.assertTrue(armed.wait(3))
+                for member in (2, 3):
+                    proxy.register_fingerprint_checkin(member, BIOMETRIC_METHOD)
+                    self.assertFalse(door._cancel.is_set())
+                    self.assertTrue(door._commands.empty())
+            finally:
+                proceed.set()
+            wait_for(lambda: not door.is_busy)
+        self.assertEqual(db.register_checkin.call_count, 3)
+        self.assertEqual(len(f.connections), 2)
+        self.assertEqual(f.connections[-1].frames, [RELAY_OFF, RELAY_ON, RELAY_OFF])
+
+    def test_wrong_reported_port_cannot_enable_preopen_retry(self):
+        self.config = replace(self.config, port='COM5')
+        self.store.save(self.config)
+        door, f = self.preopen()  # Factory reports COM4.
+        self.pulse(door)
+        self.assertEqual(self.on_count(f), 0)
+        self.assertEqual(f.open_attempts, 2)
+        self.assertIsNone(door._preopen_recovery)
+        self.assertTrue(door._fault)
+
+    def test_slow_reopen_reports_expired_without_on(self):
+        door, f = self.preopen()
+        f.on_successful_open = lambda: setattr(self, 'now', self.now + 3)
+        self.pulse(door)
+        self.assertEqual(self.on_count(f), 0)
+        self.assertTrue(any(kind == 'warning' and 'caducó' in text for kind, text in door.events.queue))
+
     def test_preopen_retry_same_authorization_only_one_rpc_and_one_on(self):
         door, f = self.preopen()
         db = Mock()
@@ -401,6 +566,34 @@ class PreopenTests(unittest.TestCase):
         self.assertEqual(self.on_count(f), 1)
         self.assertEqual(f.connections[-1].frames, [RELAY_OFF, RELAY_ON, RELAY_OFF])
         self.assertFalse(door._fault)
+
+    def test_rpc_and_preopen_retry_share_one_deadline(self):
+        door, f = self.preopen()
+        db = Mock()
+        def rpc(*args):
+            self.now += 1.85
+            return dict(id=1, result='PERMITIDA', checkin_at=datetime.now(timezone.utc).isoformat())
+        db.register_checkin.side_effect = rpc
+        f.on_successful_open = lambda: setattr(self, 'now', self.now + .35)
+        result = DoorDatabase(db, door).register_fingerprint_checkin(1, BIOMETRIC_METHOD)
+        wait_for(lambda: not door.is_busy)
+        db.register_checkin.assert_called_once_with(1, BIOMETRIC_METHOD)
+        self.assertEqual(result['result'], 'PERMITIDA')
+        self.assertEqual(f.open_attempts, 3)
+        self.assertEqual(f.connections[-1].frames, [RELAY_OFF, RELAY_OFF])
+        self.assertFalse(f.connections[-1].opened)
+
+    def test_last_config_read_cannot_extend_authorization(self):
+        door, f = self.preopen(fail=0)
+        load = self.store.load
+        def slow_final_read():
+            if len(f.connections) == 2 and f.connections[-1].frames == [RELAY_OFF]:
+                self.now += 2.1
+            return load()
+        with patch.object(self.store, 'load', side_effect=slow_final_read):
+            self.pulse(door)
+        self.assertEqual(f.connections[-1].frames, [RELAY_OFF, RELAY_OFF])
+        self.assertFalse(f.connections[-1].opened)
 
     def test_preopen_persistent_latches_then_idle_off_only_and_fresh_access(self):
         door, f = self.preopen(fail=2)

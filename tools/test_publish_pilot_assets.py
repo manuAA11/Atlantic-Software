@@ -65,4 +65,21 @@ class PilotAssets(unittest.TestCase):
             self.assertEqual(len(list(output.glob('*.exe'))),1)
 
 
+    def test_targeted_x86_pilot_only_stages_32bit_and_preserves_installation_gap(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, version = self.packages(folder)
+            output = Path(folder) / 'x86'
+            result = stage(source, output, version=version, source_commit='a'*40,
+                           run_id='123456789', tag='synthetic-x86',
+                           target_edition='GymSoft_ZTATTUZ_3.6.1_x86')
+            self.assertIs(result['final'], False)
+            self.assertEqual(len(result['releases']), 1)
+            release = result['releases'][0]
+            self.assertEqual(release['variant'], 'ztattuz')
+            self.assertEqual(release['architecture'], 'windows-x86')
+            self.assertEqual(release['installation']['status'], 'NOT_RUN')
+            self.assertEqual([p.name for p in output.glob('*.exe')],
+                             [f'AtlanticGym_Actualizar_{version}_x86.exe'])
+
+
 if __name__=='__main__':unittest.main()
