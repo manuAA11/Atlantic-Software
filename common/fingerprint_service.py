@@ -10,6 +10,7 @@ from common.hardware_diagnostics import attempt, record as remote_record
 class FingerprintService:
     RELEASE_LIMIT = 3.0
     ENROLLMENT_SECONDS = 150
+    SYNC_INTERVAL = 15
 
     def __init__(self, store, register, factory=NativeReader):
         self.store, self.register, self.factory = store, register, factory
@@ -20,7 +21,7 @@ class FingerprintService:
         self.reader = None; self.target = None; self.phase = None; self.pending = None
         self.enrollment_open = False; self.samples = 0; self.deadline = 0
         self.release_at = None; self.release_client = None; self.templates = {}; self.synced = False
-        self.baseline = None
+        self.baseline = None; self._sync_at = 0
         self.thread = threading.Thread(target=self.run, daemon=True, name='DigitalPersonaReader')
 
     def start(self): self.thread.start()
@@ -38,6 +39,9 @@ class FingerprintService:
             self._status = message; self.events.put(('status', message))
     def sync(self):
         self.templates = self.store.load(); self.synced = True
+        # A complete fresh load before identification also satisfies periodic
+        # maintenance. Do not block the next person on a redundant idle read.
+        self._sync_at = time.monotonic() + self.SYNC_INTERVAL
         self.events.put(('templates', list(self.templates)))
     def finish_sdk(self):
         if self.enrollment_open:
@@ -142,7 +146,7 @@ class FingerprintService:
                 self.end('verified', 'Huella reconocida correctamente. Está guardada en la nube. Esta prueba no registra asistencia.')
 
     def run(self):
-        retry = sync_at = 0; lease = None
+        retry = 0; lease = None
         try:
             import sys
             if sys.platform == 'win32':
@@ -159,16 +163,17 @@ class FingerprintService:
             while not self.stop_event.is_set():
                 try:
                     kind, value = self.commands.get_nowait()
-                    if kind == 'retry': retry = sync_at = 0
+                    if kind == 'retry': retry = self._sync_at = 0
                     else: self.command(kind, value)
                 except queue.Empty: pass
                 except Exception as error:
                     record('command', error); self.end('failed', str(error))
-                if self.target is None and time.monotonic() >= sync_at:
+                if self.target is None and time.monotonic() >= self._sync_at:
                     try: self.sync()
                     except Exception as error:
                         self.synced = False; self.status(str(error)); record('cloud_sync', error)
-                    sync_at = time.monotonic() + 15
+                        # Keep existing retry cadence on a failed idle sync.
+                        self._sync_at = time.monotonic() + self.SYNC_INTERVAL
                 if not self.synced:
                     self.stop_event.wait(.2); continue
                 if self.reader is None:
