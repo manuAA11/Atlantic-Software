@@ -1,7 +1,9 @@
 """One OFF-only reconnection after a completed, failed relay pulse cleanup.
 
 Keep the accepted driver and its ordering/watchdog rules in door_access intact.
-This policy never retries an access, ON, authorization or check-in. A recovered
+This policy never retries ON, authorization or check-in. A transient failure
+opening the port BEFORE any write can retry the native open once, within the
+original authorization deadline. A recovered
 write confirms transmission only; the LCUS-1 does not report contact position.
 """
 from __future__ import annotations
@@ -25,19 +27,21 @@ class _TrackedConnection:
 
 
 class RecoveringDoorController(DoorController):
-    """Allow one fresh secure cycle, with the existing equipment lock/cleanup.
+    """Recover terminal OFF failures and safe transient pre-open errors.
 
-    Reopening is allowed only after the old handle's real close succeeds,
-    when a completed ON cycle failed writing/draining its final OFF. An ON
-    failure, canceled/stuck write, failed close, changed identity/configuration,
-    shutdown or missing port keeps the fault latched. Each new pulse gets at
-    most one reconnection; a permanent error cannot start a retry loop.
+    Reopening after a pulse requires a successful native close. A proven
+    failed CreateFile may retry once before any write, while the original
+    access remains fresh; otherwise one idle OFF-only recovery can restore
+    readiness without replaying an old access. ON failure, uncertain close,
+    changed identity/configuration, and shutdown remain fail-closed.
     """
 
     def __init__(self, *args, transport=open_relay, **kwargs):
         self._native_transport = transport
         self._last_connection = None
         self._recovering_off = False
+        self._opening_context = None
+        self._preopen_recovery = None
         super().__init__(*args, transport=self._open_tracked, **kwargs)
 
     def _open_tracked(self, config):
@@ -46,7 +50,31 @@ class RecoveringDoorController(DoorController):
             # injected by callers. Never follow a changed COM to another USB.
             if not any(matches_port(config, item) for item in self.ports_provider()):
                 raise OSError('La identidad USB seleccionada cambió.')
-        native = self._native_transport(config)
+        try:
+            native = self._native_transport(config)
+        except Exception as error:
+            context = self._opening_context
+            if self._recovering_off or not context or not self._safe_preopen_error(error, config):
+                raise
+            created, generation = context
+            # This is the original access, under the original equipment lock,
+            # BEFORE a session or any relay write exists. Never re-run the RPC.
+            self._record('relay_preopen_retry_start', port=config.port,
+                         reason='serial_open', **relay_failure(error, config.port))
+            self._preopen_recovery = (config, generation, self.clock() + 2)
+            if (self._stop.wait(0.2) or self._cancel.is_set() or
+                    self.clock() - created > 2 or
+                    not self._current_recovery_config(config, generation) or
+                    not any(matches_port(config, item) for item in self.ports_provider())):
+                raise
+            try:
+                native = self._native_transport(config)
+            except Exception as retry_error:
+                if not self._safe_preopen_error(retry_error, config):
+                    self._preopen_recovery = None
+                raise
+            self._preopen_recovery = None
+            self._record('relay_preopen_retry_succeeded', port=config.port, reason='serial_open')
         if (self._recovering_off and self._last_connection is not None and
                 native is self._last_connection.native):
             # A custom factory could have reopened the same Python object.
@@ -56,6 +84,62 @@ class RecoveringDoorController(DoorController):
         tracked = _TrackedConnection(native)
         self._last_connection = tracked
         return tracked
+
+    def _safe_preopen_error(self, error, config):
+        details = relay_failure(error, config.port)
+        previous = self._last_connection
+        # An eligible WinError 31 is raised by the factory before a
+        # connection was returned; no ON was attempted. pySerial 3.5 uses this
+        # exact prefix only on a failed CreateFile, before it owns a handle;
+        # a configuration error can have ambiguous native close. Do not retry
+        # that case, an ON/close error, an unverified stage or another COM.
+        return (getattr(error, '_door_stage', '') == 'serial_open' and
+                details['winerror'] == 31 and
+                details['error_type'] == 'SerialException' and
+                str(error).startswith('could not open port ') and
+                self._session is None and (previous is None or previous.close_succeeded))
+
+    def _check_connection(self):
+        super()._check_connection()
+        recovery = self._preopen_recovery
+        if not recovery:
+            return
+        config, generation, retry_at = recovery
+        if not self._fault or not self._current_recovery_config(config, generation):
+            self._preopen_recovery = None
+            return
+        if self.clock() < retry_at:
+            return
+        if not any(matches_port(config, item) for item in self.ports_provider()):
+            # Missing identity does not authorize another device, or any replay.
+            return
+        with self._guard:
+            if self._pending or self._stop.is_set():
+                return
+            self._pending = True
+        self._preopen_recovery = None  # at most one idle OFF recovery per fault
+        previous = self._last_connection
+        try:
+            if not self._current_recovery_config(config, generation):
+                return
+            self._recovering_off = True
+            self._record('relay_preopen_recovery_start', port=config.port, reason='off_only')
+            super()._execute('secure', config, None, self.clock(), generation)
+            current = self._last_connection
+            if (current is None or current is previous or not current.close_succeeded or self._fault or
+                    not self._current_recovery_config(config, generation)):
+                self._fault = True
+                self._record('relay_preopen_recovery_failed', port=config.port, reason='secure_cycle_incomplete')
+                return
+            self._record('relay_preopen_recovery_succeeded', port=config.port, reason='off_only')
+            self._status('Comunicación recuperada. Presenta nuevamente tu huella si aún necesitas ingresar.')
+        except Exception as error:
+            self._fault = True
+            self._record('relay_preopen_recovery_failed', port=config.port, **relay_failure(error, config.port))
+        finally:
+            self._recovering_off = False
+            with self._guard:
+                self._pending = False
 
     def _current_recovery_config(self, config, generation):
         return (not self.offline and not self._stop.is_set() and config.enabled and
@@ -104,9 +188,16 @@ class RecoveringDoorController(DoorController):
             return False
 
     def _execute(self, kind, config, payload, created, generation):
+        # Only a fresh, authorized automatic access may retry a pre-ON open.
+        self._opening_context = (created, generation) if kind == 'access' else None
+        if kind == 'secure':
+            # An explicit reset supersedes an older pending idle reset.
+            self._preopen_recovery = None
         try:
             return super()._execute(kind, config, payload, created, generation)
         except Exception as error:
             if kind in ('access', 'manual', 'test') and self._recover_terminal_off(error, config, generation):
                 return None
             raise
+        finally:
+            self._opening_context = None

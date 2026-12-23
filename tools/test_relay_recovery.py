@@ -338,5 +338,160 @@ class RelayRecoveryTests(unittest.TestCase):
         self.assertEqual(len(factory.connections), 2)
 
 
+
+class PreopenFactory(Factory):
+    def __init__(self, number_failures, error_code=31, stage='serial_open'):
+        super().__init__('healthy')
+        self.number_failures = number_failures
+        self.error_code = error_code
+        self.stage = stage
+        self.prefix = 'could not open port'
+        self.open_attempts = 0
+        self.on_fail = None
+        self.on_successful_open = None
+
+    def __call__(self, config):
+        self.open_attempts += 1
+        if self.open_attempts != 1 and self.number_failures:
+            self.number_failures -= 1
+            if self.on_fail:
+                self.on_fail()
+            e = SerialException(f"{self.prefix} 'COM4': OSError(13, 'synthetic', None, {self.error_code})")
+            e.winerror = self.error_code
+            e._door_stage = self.stage
+            raise e
+        native = super().__call__(config)
+        if self.on_successful_open:
+            self.on_successful_open()
+        return native
+
+
+class PreopenTests(unittest.TestCase):
+    setUp = RelayRecoveryTests.setUp
+    tearDown = RelayRecoveryTests.tearDown
+    pulse = RelayRecoveryTests.pulse
+    def preopen(self, fail=1, code=31, stage='serial_open'):
+        from common.relay_recovery import RecoveringDoorController
+        factory = PreopenFactory(fail, code, stage)
+        self.factories.append(factory)
+        self.now = 10.
+        def ports():
+            return ([dict(port=self.config.port, vid=self.config.vid, pid=self.config.pid,
+                          serial_number=self.config.serial_number, location=self.config.location)]
+                    if factory.present else [])
+        controller = RecoveringDoorController(self.store, transport=factory, ports_provider=ports,
+                               clock=lambda: self.now, admin_authorized=True)
+        self.controllers.append(controller)
+        factory.controller = controller
+        wait_for(lambda: not controller.is_busy)
+        return controller, factory
+
+    def on_count(self, f):
+        return sum(c.frames.count(RELAY_ON) for c in f.connections)
+
+    def test_preopen_retry_same_authorization_only_one_rpc_and_one_on(self):
+        door, f = self.preopen()
+        db = Mock()
+        response = dict(id=1, result='PERMITIDA', checkin_at=datetime.now(timezone.utc).isoformat())
+        db.register_checkin.return_value = response
+        self.assertEqual(DoorDatabase(db, door).register_checkin(1, BIOMETRIC_METHOD), response)
+        wait_for(lambda: not door.is_busy)
+        db.register_checkin.assert_called_once_with(1, BIOMETRIC_METHOD)
+        self.assertEqual(f.open_attempts, 3)
+        self.assertEqual(self.on_count(f), 1)
+        self.assertEqual(f.connections[-1].frames, [RELAY_OFF, RELAY_ON, RELAY_OFF])
+        self.assertFalse(door._fault)
+
+    def test_preopen_persistent_latches_then_idle_off_only_and_fresh_access(self):
+        door, f = self.preopen(fail=2)
+        self.pulse(door)
+        self.assertTrue(door._fault)
+        self.assertEqual(self.on_count(f), 0)
+        self.assertEqual(f.open_attempts, 3)
+        self.now += 3
+        wait_for(lambda: not door._fault and not door.is_busy)
+        self.assertEqual(f.connections[-1].frames, [RELAY_OFF, RELAY_OFF])
+        self.assertEqual(self.on_count(f), 0)
+        self.pulse(door, member=2)
+        self.assertEqual(self.on_count(f), 1)
+
+    def test_expired_access_not_replayed(self):
+        door, f = self.preopen()
+        f.on_fail = lambda: setattr(self, 'now', self.now + 3)
+        self.pulse(door)
+        self.assertTrue(door._fault)
+        self.assertEqual(self.on_count(f), 0)
+        self.assertEqual(f.open_attempts, 2)
+        self.now += 3
+        wait_for(lambda: not door._fault and not door.is_busy)
+        self.assertEqual(self.on_count(f), 0)
+
+    def test_missing_port_does_not_send_on(self):
+        door, f = self.preopen()
+        f.on_fail = lambda: setattr(f, 'present', False)
+        self.pulse(door)
+        self.assertTrue(door._fault)
+        self.assertEqual(f.open_attempts, 2)
+        self.assertEqual(self.on_count(f), 0)
+        self.now += 3
+        time.sleep(.3)
+        self.assertEqual(f.open_attempts, 2)
+
+    def test_changed_config_does_not_send_on(self):
+        door, f = self.preopen()
+        f.on_fail = lambda: self.store.save(replace(self.config, port='COM9'))
+        self.pulse(door)
+        self.assertEqual(self.on_count(f), 0)
+        self.assertEqual(f.open_attempts, 2)
+
+    def test_unknown_error_does_not_retry(self):
+        door, f = self.preopen(code=5)
+        self.pulse(door)
+        self.assertEqual(f.open_attempts, 2)
+        self.assertIsNone(door._preopen_recovery)
+        self.assertEqual(self.on_count(f), 0)
+
+    def test_persistent_recovery_is_bounded(self):
+        door, f = self.preopen(fail=99)
+        self.pulse(door)
+        self.now += 3
+        wait_for(lambda: f.open_attempts == 4 and not door.is_busy)
+        self.now += 20
+        time.sleep(.4)
+        self.assertEqual(f.open_attempts, 4)
+        self.assertTrue(door._fault)
+        self.assertEqual(self.on_count(f), 0)
+
+    def test_denied_result_never_retries(self):
+        door, f = self.preopen()
+        response = dict(id=1, result='DENEGADA', checkin_at=datetime.now(timezone.utc).isoformat())
+        self.assertFalse(door.submit(response, 1, BIOMETRIC_METHOD))
+        self.assertEqual(f.open_attempts, 1)
+        self.assertEqual(self.on_count(f), 0)
+
+    def test_retry_returning_after_deadline_cannot_open(self):
+        door, f = self.preopen()
+        f.on_successful_open = lambda: setattr(self, 'now', self.now + 3)
+        self.pulse(door)
+        self.assertEqual(f.open_attempts, 3)
+        self.assertEqual(self.on_count(f), 0)
+        self.assertTrue(all(frame == RELAY_OFF for frame in f.connections[-1].frames))
+
+    def test_shutdown_during_preopen_never_retries(self):
+        door, f = self.preopen()
+        f.on_fail = door._stop.set
+        self.pulse(door)
+        self.assertEqual(f.open_attempts, 2)
+        self.assertEqual(self.on_count(f), 0)
+
+    def test_configuration_error_does_not_retry(self):
+        door, f = self.preopen()
+        f.prefix = 'Cannot configure port'
+        self.pulse(door)
+        self.assertEqual(f.open_attempts, 2)
+        self.assertIsNone(door._preopen_recovery)
+        self.assertEqual(self.on_count(f), 0)
+
+
 if __name__ == '__main__':
     unittest.main()
